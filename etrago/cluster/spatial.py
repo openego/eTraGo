@@ -963,6 +963,38 @@ def _allocate_component_clusters(components, weight, n_clusters):
     return allocation
 
 
+def _split_islands(components, weight, n_clusters, island_min_share):
+    """Split components into (kept, islands).
+
+    A component is an island if its weight is below island_min_share times
+    the mean cluster weight (total weight / n_clusters). The heaviest
+    component is always kept. Order within both lists is preserved.
+    """
+    # Same component mass as in _allocate_component_clusters().
+    masses = []
+    for component in components:
+        mass = float(
+            pd.to_numeric(weight.reindex(component), errors="coerce")
+            .fillna(1)
+            .clip(lower=1)
+            .sum()
+        )
+        masses.append(
+            mass if np.isfinite(mass) and mass > 0 else len(component)
+        )
+
+    threshold = island_min_share * sum(masses) / int(n_clusters)
+    heaviest = masses.index(max(masses))
+
+    kept, islands = [], []
+    for index, component in enumerate(components):
+        if index == heaviest or masses[index] >= threshold:
+            kept.append(component)
+        else:
+            islands.append(component)
+    return kept, islands
+
+
 def _cluster_partition_kmedoids(
     etrago,
     buses,
