@@ -1003,8 +1003,14 @@ def _cluster_partition_kmedoids(
     n_clusters,
     label_offset,
     partition_name,
+    island_min_share=None,
 ):
-    """Cluster one region with an exact cluster budget."""
+    """Cluster one region with an exact cluster budget.
+
+    With island_min_share, components below the island threshold of
+    _split_islands() get no cluster budget. They are left out of the busmap
+    and returned as a third element (busmap, medoid_idx, islands).
+    """
     if buses.empty:
         raise ValueError(
             f"The {partition_name} partition contains no buses."
@@ -1039,6 +1045,12 @@ def _cluster_partition_kmedoids(
     components.sort(
         key=lambda component: min(map(str, component))
     )
+
+    islands = []
+    if island_min_share is not None:
+        components, islands = _split_islands(
+            components, weight, n_clusters, island_min_share
+        )
 
     allocation = _allocate_component_clusters(
         components,
@@ -1136,9 +1148,10 @@ def _cluster_partition_kmedoids(
     medoid_idx = pd.concat(medoids)
 
     # Ensure that every source bus occurs exactly once.
+    n_island_buses = sum(len(island) for island in islands)
     if (
         busmap.index.duplicated().any()
-        or len(busmap) != len(buses)
+        or len(busmap) != len(buses) - n_island_buses
     ):
         raise RuntimeError(
             f"The {partition_name} busmap is incomplete "
@@ -1153,7 +1166,9 @@ def _cluster_partition_kmedoids(
             f"{n_clusters}."
         )
 
-    return busmap, medoid_idx
+    if island_min_share is None:
+        return busmap, medoid_idx
+    return busmap, medoid_idx, islands
 
 def _first_free_numeric_cluster_label(etrago):
     """Return a label above every existing numeric bus identifier."""
