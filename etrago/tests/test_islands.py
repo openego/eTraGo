@@ -254,3 +254,31 @@ def test_kept_components_fit_the_budget():
     kept, islands = _split_islands(components, weight, 2, 0.5)
     assert [list(c) for c in kept] == [["x"], ["y"]]
     assert [list(c) for c in islands] == [["z"]]
+
+
+def test_island_prefers_cluster_of_own_region(assigned, buses, lines):
+    """Variant V2: the island sits in the focus region together with
+    cluster 2 (b2, b4, b5). Its 200 MVA to b4 win over 500 MVA to b3 in
+    the outside cluster 1 when the own region is preferred."""
+    from etrago.cluster.spatial import _attach_islands
+
+    busmap, medoids = assigned
+    focus = ["i0", "i1", "b2", "b4", "b5"]
+    region_of = pd.Series(
+        ["focus" if bus in focus else "outside" for bus in buses.index],
+        index=buses.index,
+    )
+    preferred = _attach_islands(
+        busmap,
+        [ISLAND],
+        lines,
+        buses,
+        medoids,
+        region_of,
+        prefer_own_partition=True,
+    )
+    assert preferred["i0"] == preferred["i1"] == "2"
+    default = _attach_islands(
+        busmap, [ISLAND], lines, buses, medoids, region_of
+    )
+    assert default["i0"] == "1"

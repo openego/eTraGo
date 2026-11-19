@@ -1019,7 +1019,13 @@ def _with_dc_capacity(connections, links):
 
 
 def _attach_islands(
-    busmap, islands, connections, buses, medoid_idx, partition_of
+    busmap,
+    islands,
+    connections,
+    buses,
+    medoid_idx,
+    partition_of,
+    prefer_own_partition=False,
 ):
     """Assign each island as a whole to an existing cluster.
 
@@ -1031,6 +1037,8 @@ def _attach_islands(
     If a round attaches nothing (islands wired only among themselves),
     the first remaining island goes to the nearest medoid, measured from
     the mean x/y of its buses, and the rounds continue.
+    With prefer_own_partition, only lines to buses of the island's own
+    partition count as long as there are any.
     Returns the extended busmap; existing entries are unchanged.
     """
     busmap = busmap.copy()
@@ -1060,6 +1068,11 @@ def _attach_islands(
                 ]
             )
             outward = outward[outward.target.isin(assigned.index)]
+            if prefer_own_partition:
+                island_partition = partition_of[island[0]]
+                own = outward.target.map(partition_of) == island_partition
+                if own.any():
+                    outward = outward[own]
             if outward.empty:
                 still_open.append(island)
                 continue
@@ -1463,6 +1476,7 @@ def exact_focus_kmedoids_clustering(
             selected_network.buses,
             pd.concat([focus_medoids, outside_medoids]),
             region_of,
+            prefer_own_partition=True,
         )
         focus_busmap = attached[attached.index.isin(focus_ids)]
         outside_busmap = attached[~attached.index.isin(focus_ids)]
