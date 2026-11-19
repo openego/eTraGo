@@ -242,3 +242,15 @@ def test_island_follows_dc_capacity(assigned, buses, lines):
         busmap, [ISLAND], connections, buses, medoids, partition_of()
     )
     assert result["i0"] == result["i1"] == "2"
+
+
+def test_kept_components_fit_the_budget():
+    """The threshold 0.5 * 99 / 2 = 24.75 keeps all three components, but
+    only two fit a budget of 2: the lightest becomes an island."""
+    from etrago.cluster.spatial import _split_islands
+
+    components = [pd.Index(["x"]), pd.Index(["y"]), pd.Index(["z"])]
+    weight = pd.Series({"x": 34, "y": 33, "z": 32})
+    kept, islands = _split_islands(components, weight, 2, 0.5)
+    assert [list(c) for c in kept] == [["x"], ["y"]]
+    assert [list(c) for c in islands] == [["z"]]

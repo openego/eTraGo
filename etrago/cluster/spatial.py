@@ -968,7 +968,9 @@ def _split_islands(components, weight, n_clusters, island_min_share):
 
     A component is an island if its weight is below island_min_share times
     the mean cluster weight (total weight / n_clusters). The heaviest
-    component is always kept. Order within both lists is preserved.
+    component is always kept. If more components are kept than there are
+    clusters, the lightest kept ones (the later one on equal weight) become
+    islands until they fit. Order within both lists is preserved.
     """
     # Same component mass as in _allocate_component_clusters().
     masses = []
@@ -986,12 +988,20 @@ def _split_islands(components, weight, n_clusters, island_min_share):
     threshold = island_min_share * sum(masses) / int(n_clusters)
     heaviest = masses.index(max(masses))
 
-    kept, islands = [], []
-    for index, component in enumerate(components):
-        if index == heaviest or masses[index] >= threshold:
-            kept.append(component)
-        else:
-            islands.append(component)
+    is_kept = [
+        index == heaviest or mass >= threshold
+        for index, mass in enumerate(masses)
+    ]
+    # Demote the lightest kept components until they fit the budget.
+    while sum(is_kept) > int(n_clusters):
+        lightest = min(
+            (i for i, keep in enumerate(is_kept) if keep and i != heaviest),
+            key=lambda i: (masses[i], -i),
+        )
+        is_kept[lightest] = False
+
+    kept = [c for c, keep in zip(components, is_kept) if keep]
+    islands = [c for c, keep in zip(components, is_kept) if not keep]
     return kept, islands
 
 
