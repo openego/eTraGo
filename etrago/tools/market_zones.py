@@ -301,19 +301,35 @@ def create_market_zone_busmap(net, market_zones, source="Reconstructed"):
     return busmap, medoid_idx
 
 
-def create_market_zone_busmap_from_clusters(net, cluster_zones, config):
+def create_market_zone_busmap_from_clusters(
+    net, cluster_zones, config, zones=None
+):
     """Like create_market_zone_busmap(), but German buses take their zone
     from cluster_zones[config] instead of a point-in-polygon test.
+    Foreign buses keep the point-in-polygon zone of the old path (a foreign
+    bus inside a zone polygon joins that zone, otherwise its country).
+    Without zones they are loaded via load_market_zones_from_zenodo(config).
     Labels follow the same rule: "Zone_<id>" or country, then
     groupby("marketzone").ngroup()."""
-    zone_id = cluster_zones[config].reindex(net.buses.index)
+    german = net.buses["country"] == "DE"
+    zone_id = cluster_zones[config].reindex(net.buses.index).astype(float)
+    zone_id = zone_id.where(german)
 
-    missing = net.buses.index[(net.buses["country"] == "DE") & zone_id.isna()]
+    missing = net.buses.index[german & zone_id.isna()]
     if not missing.empty:
         raise ValueError(
             f"{len(missing)} German buses have no zone for {config} in "
             f"cluster_zones, e.g. {list(missing[:5])}."
         )
+
+    foreign = net.buses[~german]
+    if not foreign.empty:
+        if zones is None:
+            zones = load_market_zones_from_zenodo(config)
+        geo_foreign = assign_market_zones_to_bus_dataframe(foreign, zones)
+        foreign_ids = geo_foreign["id"]
+        foreign_ids = foreign_ids[~foreign_ids.index.duplicated()]
+        zone_id[foreign.index] = foreign_ids.reindex(foreign.index)
 
     marketzone = pd.Series(
         [

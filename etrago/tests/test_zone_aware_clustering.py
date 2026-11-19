@@ -207,7 +207,7 @@ def test_market_busmap_matches_point_in_polygon(zones):
 
     net = SimpleNamespace(buses=nodes.copy())
     busmap, medoids = create_market_zone_busmap_from_clusters(
-        net, cluster_zones, "TEST"
+        net, cluster_zones, "TEST", zones=zones
     )
     assert busmap.to_dict() == expected.astype(str).to_dict()
     assert medoids.empty
@@ -233,3 +233,31 @@ def test_market_busmap_rejects_german_bus_without_zone():
     net = SimpleNamespace(buses=nodes.copy())
     with pytest.raises(ValueError, match="1 German buses have no zone"):
         create_market_zone_busmap_from_clusters(net, cluster_zones, "TEST")
+
+
+def test_foreign_node_inside_zone_polygon_keeps_polygon_zone(zones):
+    """As in create_market_zone_busmap(), a foreign node inside a zone
+    polygon (like Luxembourg in J2) joins that zone."""
+    from etrago.tools.market_zones import (
+        assign_market_zones_to_bus_dataframe,
+        create_market_zone_busmap_from_clusters,
+    )
+
+    nodes = pd.DataFrame(
+        {
+            "x": [9.2, 10.4, 9.5, 12.0],
+            "y": [54.1, 54.1, 54.5, 55.5],
+            "country": ["DE", "DE", "LU", "DK"],
+            "carrier": "AC",
+        },
+        index=pd.Index(["10", "11", "LU0", "DK0"], name="bus_id"),
+    )
+    cluster_zones = pd.DataFrame({"TEST": [1, 2]}, index=["10", "11"])
+    expected = assign_market_zones_to_bus_dataframe(nodes, zones)["cluster"]
+
+    net = SimpleNamespace(buses=nodes.copy())
+    busmap, _ = create_market_zone_busmap_from_clusters(
+        net, cluster_zones, "TEST", zones=zones
+    )
+    assert busmap["LU0"] == busmap["10"]
+    assert busmap.to_dict() == expected.astype(str).to_dict()
