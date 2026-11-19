@@ -301,6 +301,39 @@ def create_market_zone_busmap(net, market_zones, source="Reconstructed"):
     return busmap, medoid_idx
 
 
+def create_market_zone_busmap_from_clusters(net, cluster_zones, config):
+    """Like create_market_zone_busmap(), but German buses take their zone
+    from cluster_zones[config] instead of a point-in-polygon test.
+    Labels follow the same rule: "Zone_<id>" or country, then
+    groupby("marketzone").ngroup()."""
+    zone_id = cluster_zones[config].reindex(net.buses.index)
+
+    missing = net.buses.index[(net.buses["country"] == "DE") & zone_id.isna()]
+    if not missing.empty:
+        raise ValueError(
+            f"{len(missing)} German buses have no zone for {config} in "
+            f"cluster_zones, e.g. {list(missing[:5])}."
+        )
+
+    marketzone = pd.Series(
+        [
+            f"Zone_{int(zone)}" if pd.notnull(zone) else country
+            for zone, country in zip(zone_id, net.buses["country"])
+        ],
+        index=net.buses.index,
+    )
+    net.buses["cluster"] = marketzone.groupby(marketzone).ngroup()
+
+    busmap = pd.Series(
+        net.buses.cluster.astype(int).astype(str),
+        net.buses.index,
+    )
+
+    medoid_idx = pd.Series(dtype=str)
+
+    return busmap, medoid_idx
+
+
 def assign_zone_partitions(buses, configs, zones_by_config=None):
     """Return the market-zone id of every German bus for each configuration.
 

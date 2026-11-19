@@ -181,3 +181,55 @@ def test_zone_per_cluster_tie_goes_to_smaller_zone():
     weight = pd.Series({"x": 5, "y": 5, "z": 1})
     cluster_zones = cluster_zones_from_members(busmap, zone_table, weight)
     assert cluster_zones["TEST"].to_dict() == {"0": 1, "1": 3}
+
+
+def test_market_busmap_matches_point_in_polygon(zones):
+    """If every cluster lies inside its zone, the new path must give the
+    same labels as create_market_zone_busmap()."""
+    from etrago.tools.market_zones import (
+        assign_market_zones_to_bus_dataframe,
+        create_market_zone_busmap_from_clusters,
+    )
+
+    nodes = pd.DataFrame(
+        {
+            "x": [9.2, 9.3, 10.4, 10.5, 12.0],
+            "y": [54.1, 54.2, 54.1, 54.2, 55.5],
+            "country": ["DE", "DE", "DE", "DE", "DK"],
+            "carrier": "AC",
+        },
+        index=pd.Index(["10", "11", "12", "13", "DK0"], name="bus_id"),
+    )
+    cluster_zones = pd.DataFrame(
+        {"TEST": [1, 1, 2, 2]}, index=["10", "11", "12", "13"]
+    )
+    expected = assign_market_zones_to_bus_dataframe(nodes, zones)["cluster"]
+
+    net = SimpleNamespace(buses=nodes.copy())
+    busmap, medoids = create_market_zone_busmap_from_clusters(
+        net, cluster_zones, "TEST"
+    )
+    assert busmap.to_dict() == expected.astype(str).to_dict()
+    assert medoids.empty
+
+
+def test_market_busmap_rejects_german_bus_without_zone():
+    """A German node missing from cluster_zones must not silently become
+    a market zone "DE"."""
+    from etrago.tools.market_zones import (
+        create_market_zone_busmap_from_clusters,
+    )
+
+    nodes = pd.DataFrame(
+        {
+            "x": [9.2, 10.4, 12.0],
+            "y": [54.1, 54.1, 55.5],
+            "country": ["DE", "DE", "DK"],
+            "carrier": "AC",
+        },
+        index=pd.Index(["10", "11", "DK0"], name="bus_id"),
+    )
+    cluster_zones = pd.DataFrame({"TEST": [1]}, index=["10"])
+    net = SimpleNamespace(buses=nodes.copy())
+    with pytest.raises(ValueError, match="1 German buses have no zone"):
+        create_market_zone_busmap_from_clusters(net, cluster_zones, "TEST")
