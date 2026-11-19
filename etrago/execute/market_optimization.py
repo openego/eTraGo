@@ -35,7 +35,11 @@ if "READTHEDOCS" not in os.environ:
     from etrago.cluster.spatial import group_links
     from etrago.execute import optimize_with_rolling_horizon
     from etrago.tools.constraints import Constraints
-    from etrago.tools.market_zones import create_market_zone_busmap
+    from etrago.tools import market_zones as market_zone_tools
+    from etrago.tools.market_zones import (
+        create_market_zone_busmap,
+        create_market_zone_busmap_from_clusters,
+    )
 
     logger = logging.getLogger(__name__)
 
@@ -186,6 +190,31 @@ def market_optimization(self):
         self.market_model.export_to_csv_folder(path + "/market_optimization")
 
 
+def _log_zone_assignment_difference(net, cluster_zones, config):
+    """Log how many German nodes the point-in-polygon test would assign
+    to a different zone than the zone-aware clustering."""
+    zones = market_zone_tools.load_market_zones_from_zenodo(config)
+    point_in_polygon = market_zone_tools.assign_market_zones_to_bus_dataframe(
+        net.buses, zones
+    )["marketzone"]
+    german = net.buses.index[net.buses["country"] == "DE"]
+    cluster_zone = cluster_zones[config].reindex(german).astype(int)
+    from_clusters = "Zone_" + cluster_zone.astype(str)
+    differs = from_clusters != point_in_polygon.reindex(german)
+    logger.info(
+        "Market zones from zone-aware clustering (%s): %s of %s German "
+        "nodes would get a different zone from the point-in-polygon test.",
+        config,
+        int(differs.sum()),
+        len(german),
+    )
+    if differs.any():
+        logger.info(
+            "Nodes with a different point-in-polygon zone: %s",
+            list(german[differs.values][:20]),
+        )
+
+
 def build_market_model(self, unit_commitment=False):
     """Builds market model based on imported network from eTraGo
 
@@ -239,13 +268,33 @@ def build_market_model(self, unit_commitment=False):
         medoid_idx = pd.Series(dtype=str)
 
     elif market_zones in {"DE2", "DE3", "DE4", "DE5"}:
-        busmap, medoid_idx = create_market_zone_busmap(
-            net,
-            market_zones,
-            source=self.args["method"]["market_optimization"].get(
-                "market_zone_shapes", "Basic"
-            ),
-        )
+        cluster_zones = getattr(self, "cluster_market_zones", None)
+
+        if cluster_zones is not None and market_zones in cluster_zones:
+            # Zone-aware clustering: take the zone of each cluster node.
+            busmap, medoid_idx = create_market_zone_busmap_from_clusters(
+                net,
+                cluster_zones,
+                market_zones,
+            )
+            _log_zone_assignment_difference(net, cluster_zones, market_zones)
+        else:
+            if self.args["network_clustering"]["electricity_grid"].get(
+                "zone_aware", False
+            ):
+                logger.warning(
+                    "zone_aware is set, but no cluster zones for %s are "
+                    "available (e.g. network loaded from csv); falling back "
+                    "to the point-in-polygon assignment.",
+                    market_zones,
+                )
+            busmap, medoid_idx = create_market_zone_busmap(
+                net,
+                market_zones,
+                source=self.args["method"]["market_optimization"].get(
+                    "market_zone_shapes", "Basic"
+                ),
+            )
 
     else:
         raise ValueError(
