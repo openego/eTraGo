@@ -1,0 +1,160 @@
+"""Tasks 7 to 9: zone-aware clustering end to end on the synthetic grid,
+zone per cluster, market busmap from cluster zones."""
+
+from types import SimpleNamespace
+
+import networkx as nx
+import pandas as pd
+import pytest
+
+from .synthetic_grid import ZONE_OF
+
+
+@pytest.fixture
+def clustered(fake_etrago, network, weight, zone_table):
+    from etrago.cluster.spatial import zone_aware_kmedoids_clustering
+
+    return zone_aware_kmedoids_clustering(
+        fake_etrago,
+        network,
+        weight,
+        n_clusters=4,
+        zone_table=zone_table,
+        island_min_share=0.5,
+        label_offset=0,
+    )
+
+
+def test_budget_and_coverage(clustered, network):
+    busmap, medoids, info = clustered
+    assert busmap.nunique() == 4
+    assert set(busmap.index) == set(network.buses.index)
+    assert len(medoids) == 4
+
+
+def test_each_zone_gets_its_share(clustered):
+    busmap, _, info = clustered
+    main = info[~info["island"]]
+    per_zone = busmap[main.index].groupby(main["TEST"]).nunique().to_dict()
+    assert per_zone == {1: 2, 2: 2}
+
+
+def test_clusters_are_zone_pure_apart_from_islands(clustered):
+    busmap, _, info = clustered
+    main = info[~info["island"]]
+    zones_per_cluster = main.groupby(busmap[main.index])["TEST"].nunique()
+    assert (zones_per_cluster == 1).all()
+
+
+def test_islands_follow_their_lines(clustered):
+    busmap, _, info = clustered
+    assert set(info.index[info["island"]]) == {"i0", "i1", "iso"}
+    assert (
+        ZONE_OF[busmap[busmap == busmap["i1"]].index.drop(["i0", "i1"])[0]]
+        == 2
+    )
+
+
+def test_no_false_meshing(clustered, network):
+    """Esterl et al. (2024): every cluster must be connected through
+    its own lines; isolated buses are the only exception."""
+    busmap, _, _ = clustered
+    lines = network.lines
+    for label, members in busmap.groupby(busmap):
+        members = set(members.index) - {"iso"}
+        graph = nx.Graph()
+        graph.add_nodes_from(members)
+        graph.add_edges_from(
+            lines.loc[
+                lines.bus0.isin(members) & lines.bus1.isin(members),
+                ["bus0", "bus1"],
+            ].itertuples(index=False, name=None)
+        )
+        assert nx.is_connected(graph), f"cluster {label} is not connected"
+
+
+def test_reproducible(fake_etrago, network, weight, zone_table):
+    from etrago.cluster.spatial import zone_aware_kmedoids_clustering
+
+    runs = [
+        zone_aware_kmedoids_clustering(
+            fake_etrago,
+            network,
+            weight,
+            n_clusters=4,
+            zone_table=zone_table,
+            island_min_share=0.5,
+            label_offset=0,
+        )[0]
+        for _ in range(2)
+    ]
+    pd.testing.assert_series_equal(runs[0], runs[1])
+
+
+def test_focus_budget(fake_etrago, network, weight, zone_table):
+    from etrago.cluster.spatial import zone_aware_kmedoids_clustering
+
+    focus = pd.Index(["a0", "a1", "a3", "a4"])
+    busmap, _, info = zone_aware_kmedoids_clustering(
+        fake_etrago,
+        network,
+        weight,
+        n_clusters=5,
+        zone_table=zone_table,
+        focus_ids=focus,
+        n_clusters_focus=1,
+        island_min_share=0.5,
+        label_offset=0,
+    )
+    assert busmap[focus].nunique() == 1
+    assert busmap.nunique() == 5
+
+
+def test_small_partition_splits_into_components(
+    fake_etrago, buses, lines, weight, zone_table
+):
+    """A partition below the threshold becomes one island per connected
+    component, so that its parts can follow different lines. p0 and p1
+    form zone 3 (weight 2) without a line between them; attached as a
+    whole they would end up in one disconnected cluster."""
+    from etrago.cluster.spatial import zone_aware_kmedoids_clustering
+
+    extra_buses = pd.DataFrame(
+        {
+            "x": [8.8, 10.8],
+            "y": [54.0, 54.3],
+            "country": ["DE", "DE"],
+            "carrier": ["AC", "AC"],
+        },
+        index=pd.Index(["p0", "p1"], name="bus_id"),
+    )
+    extra_lines = pd.DataFrame(
+        {
+            "bus0": ["p0", "p1"],
+            "bus1": ["a0", "b5"],
+            "s_nom": [300, 300],
+            "length": [0.2, 0.2],
+        },
+        index=["lp0", "lp1"],
+    )
+    network = SimpleNamespace(
+        buses=pd.concat([buses, extra_buses]),
+        lines=pd.concat([lines, extra_lines]),
+    )
+    zones = pd.concat(
+        [zone_table, pd.DataFrame({"TEST": [3, 3]}, index=["p0", "p1"])]
+    )
+    busmap, _, info = zone_aware_kmedoids_clustering(
+        fake_etrago,
+        network,
+        pd.concat([weight, pd.Series({"p0": 1, "p1": 1})]),
+        n_clusters=4,
+        zone_table=zones,
+        island_min_share=0.5,
+        label_offset=0,
+    )
+    assert busmap.nunique() == 4
+    assert info.loc[["p0", "p1"], "island"].all()
+    assert busmap["p0"] == busmap["a0"]
+    assert busmap["p1"] == busmap["b5"]
+    assert busmap["p0"] != busmap["p1"]

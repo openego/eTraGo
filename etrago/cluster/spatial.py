@@ -1452,6 +1452,166 @@ def exact_focus_kmedoids_clustering(
 
     return busmap, medoid_idx
 
+
+def _connected_components(bus_ids, connections):
+    """Return the connected components of bus_ids over internal lines,
+    sorted as in _cluster_partition_kmedoids()."""
+    graph = nx.Graph()
+    graph.add_nodes_from(bus_ids)
+    internal = connections[
+        connections.bus0.isin(bus_ids) & connections.bus1.isin(bus_ids)
+    ]
+    graph.add_edges_from(
+        internal[["bus0", "bus1"]].itertuples(index=False, name=None)
+    )
+    components = [
+        pd.Index(sorted(component, key=str))
+        for component in nx.connected_components(graph)
+    ]
+    components.sort(key=lambda component: min(map(str, component)))
+    return components
+
+
+def _focus_budget(n_clusters, n_clusters_focus, n_focus, n_outside):
+    """Validate n_clusters_focus as exact_focus_kmedoids_clustering() does
+    and return (n_clusters_focus, n_clusters_outside)."""
+    if isinstance(n_clusters_focus, bool):
+        raise ValueError("n_clusters_focus must be an integer, not a boolean.")
+    try:
+        converted = int(n_clusters_focus)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("n_clusters_focus must be an integer.") from exc
+    if converted != n_clusters_focus:
+        raise ValueError("n_clusters_focus must be an integer.")
+
+    n_clusters_outside = int(n_clusters) - converted
+    if converted < 1:
+        raise ValueError("n_clusters_focus must be at least 1.")
+    if n_clusters_outside < 1:
+        raise ValueError(
+            "n_clusters_focus must be smaller than the German "
+            "cluster budget remaining after foreign-country "
+            "clusters are reserved."
+        )
+    if converted > n_focus:
+        raise ValueError(
+            f"n_clusters_focus={converted} exceeds the "
+            f"{n_focus} focus buses."
+        )
+    if n_clusters_outside > n_outside:
+        raise ValueError(
+            f"The outside-focus budget {n_clusters_outside} "
+            f"exceeds the {n_outside} outside-focus buses."
+        )
+    return converted, n_clusters_outside
+
+
+def zone_aware_kmedoids_clustering(
+    etrago,
+    selected_network,
+    weight,
+    n_clusters,
+    zone_table,
+    focus_ids=None,
+    n_clusters_focus=None,
+    island_min_share=0.5,
+    connection_component="lines",
+    label_offset=None,
+):
+    """Cluster each zone partition separately and attach islands.
+
+    Returns (busmap, medoid_idx, bus_info). bus_info is indexed by bus and
+    holds the zone per configuration, the partition key and an "island"
+    flag.
+    """
+    buses = selected_network.buses
+    connections = getattr(selected_network, connection_component)
+
+    zone_table = zone_table.reindex(buses.index)
+    if zone_table.isna().any().any():
+        missing = zone_table.index[zone_table.isna().any(axis=1)]
+        raise ValueError(
+            f"{len(missing)} buses have no market zone, e.g. "
+            f"{list(missing[:5])}."
+        )
+
+    keys = partition_keys(zone_table, focus_ids)
+
+    # Budget stages: focus and outside-focus, or all buses at once.
+    if focus_ids is None:
+        stages = [(keys.index, int(n_clusters))]
+    else:
+        in_focus = keys.map(lambda key: key[-1])
+        n_focus, n_outside = _focus_budget(
+            n_clusters,
+            n_clusters_focus,
+            int(in_focus.sum()),
+            int((~in_focus).sum()),
+        )
+        stages = [
+            (keys.index[in_focus], n_focus),
+            (keys.index[~in_focus], n_outside),
+        ]
+
+    if label_offset is None:
+        label_offset = _first_free_numeric_cluster_label(etrago)
+    next_label = int(label_offset)
+
+    busmaps, medoids, islands = [], [], []
+    for stage_ids, stage_budget in stages:
+        stage_keys = keys[stage_ids]
+        partitions = [
+            stage_keys.index[stage_keys == key]
+            for key in sorted(stage_keys.unique())
+        ]
+        kept, small = _split_islands(
+            partitions, weight, stage_budget, island_min_share
+        )
+        # Partitions below the threshold become islands, one per component.
+        for partition in small:
+            islands.extend(_connected_components(partition, connections))
+
+        allocation = _allocate_component_clusters(kept, weight, stage_budget)
+        for partition, budget in zip(kept, allocation):
+            busmap, medoid_idx, partition_islands = (
+                _cluster_partition_kmedoids(
+                    etrago,
+                    buses.loc[partition],
+                    connections,
+                    weight,
+                    budget,
+                    label_offset=next_label,
+                    partition_name=f"zone partition {keys[partition[0]]}",
+                    island_min_share=island_min_share,
+                )
+            )
+            busmaps.append(busmap)
+            medoids.append(medoid_idx)
+            islands.extend(partition_islands)
+            next_label += budget
+
+    busmap = pd.concat(busmaps)
+    medoid_idx = pd.concat(medoids)
+    busmap = _attach_islands(
+        busmap, islands, connections, buses, medoid_idx, keys
+    )
+    busmap.index.name = "bus_id"
+
+    island_buses = pd.Index([bus for island in islands for bus in island])
+    bus_info = zone_table.copy()
+    bus_info["partition"] = keys
+    bus_info["island"] = bus_info.index.isin(island_buses)
+
+    logger.info(
+        "Zone-aware clustering: %s partitions, %s clusters, %s island "
+        "buses attached.",
+        keys.nunique(),
+        busmap.nunique(),
+        len(island_buses),
+    )
+
+    return busmap, medoid_idx, bus_info
+
 def split_focus_buses_from_clustering(
     etrago,
     selected_network,
