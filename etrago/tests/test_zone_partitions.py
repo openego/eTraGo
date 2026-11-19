@@ -1,0 +1,39 @@
+"""Tasks 2 and 3: zone per original bus and partition keys."""
+
+import pandas as pd
+
+from .synthetic_grid import ZONE_OF
+
+
+def test_zone_per_german_bus(buses, zones):
+    from etrago.tools.market_zones import assign_zone_partitions
+
+    foreign = pd.DataFrame(
+        {"x": [12.0], "y": [55.5], "country": ["DK"], "carrier": ["AC"]},
+        index=pd.Index(["dk0"], name="bus_id"),
+    )
+    table = assign_zone_partitions(
+        pd.concat([buses, foreign]), ["TEST"], zones_by_config={"TEST": zones}
+    )
+    assert list(table.columns) == ["TEST"]
+    assert "dk0" not in table.index
+    assert table["TEST"].to_dict() == ZONE_OF
+
+
+def test_zones_are_loaded_through_the_module(buses, zones, monkeypatch):
+    """The v2 runner redirects market_zones.load_market_zones_from_zenodo
+    to the reconstructed shapefiles; the new function must use it."""
+    import etrago.tools.market_zones as market_zones
+
+    calls = []
+
+    def fake_loader(config):
+        calls.append(config)
+        return zones
+
+    monkeypatch.setattr(
+        market_zones, "load_market_zones_from_zenodo", fake_loader
+    )
+    table = market_zones.assign_zone_partitions(buses, ["DE2", "DE5"])
+    assert calls == ["DE2", "DE5"]
+    assert list(table.columns) == ["DE2", "DE5"]

@@ -301,6 +301,29 @@ def create_market_zone_busmap(net, market_zones, source="Reconstructed"):
     return busmap, medoid_idx
 
 
+def assign_zone_partitions(buses, configs, zones_by_config=None):
+    """Return the market-zone id of every German bus for each configuration.
+
+    Returns a DataFrame indexed by bus id (country == "DE" only) with one
+    integer column per configuration. Without zones_by_config the zones are
+    loaded via load_market_zones_from_zenodo(config), looked up at call time
+    so that the v2 runner's redirect to the reconstructed files applies.
+    """
+    german = buses[buses["country"] == "DE"]
+    table = pd.DataFrame(index=german.index)
+
+    for config in configs:
+        if zones_by_config is not None:
+            zones = zones_by_config[config]
+        else:
+            zones = load_market_zones_from_zenodo(config)
+
+        geo_buses = assign_market_zones_to_bus_dataframe(german, zones)
+        table[config] = geo_buses["id"].astype(int)
+
+    return table
+
+
 def assign_market_zone_column_to_network(
     network, market_zones, source="Reconstructed"
 ):
