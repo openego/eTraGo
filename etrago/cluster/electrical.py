@@ -1158,6 +1158,20 @@ def weighting_for_scenario(network, save=None):
     return weight_normed
 
 
+def _island_rule_share(settings, exact_focus_active):
+    """Return island_min_share for exact_focus_kmedoids_clustering() when
+    island_rule_in_focus is set, else None. The island rule needs exact
+    focus clustering (focus_region and n_clusters_focus)."""
+    if not settings.get("island_rule_in_focus", False):
+        return None
+    if not exact_focus_active:
+        raise ValueError(
+            "island_rule_in_focus requires exact focus clustering "
+            "(focus_region and an integer n_clusters_focus)."
+        )
+    return settings.get("island_min_share", 0.5)
+
+
 def _zone_aware_busmap(self, elec_network, weight, n_clusters):
     """Run zone_aware_kmedoids_clustering() for run_spatial_clustering().
 
@@ -1309,19 +1323,23 @@ def run_spatial_clustering(self):
 
         zone_aware = electricity_settings.get("zone_aware", False)
 
-        if zone_aware or electricity_settings.get(
-            "island_rule_in_focus", False
-        ):
+        exact_focus_clustering_active = (
+            bool(focus_region)
+            and n_clusters_focus is not None
+        )
+
+        island_share = None
+        if not zone_aware:
+            island_share = _island_rule_share(
+                electricity_settings, exact_focus_clustering_active
+            )
+
+        if zone_aware or island_share is not None:
             # Islands are attached by line capacity; give the DC links
             # appended in preprocessing() their p_nom.
             elec_network.lines = _with_dc_capacity(
                 elec_network.lines, self.network.links
             )
-
-        exact_focus_clustering_active = (
-            bool(focus_region)
-            and n_clusters_focus is not None
-        )
 
         protected_busmap = pd.Series(dtype=str)
         protected_buses = pd.DataFrame()
@@ -1353,11 +1371,7 @@ def run_spatial_clustering(self):
                 focus_region=focus_region,
                 n_clusters_focus=n_clusters_focus,
                 connection_component="lines",
-                island_min_share=(
-                    electricity_settings.get("island_min_share", 0.5)
-                    if electricity_settings.get("island_rule_in_focus", False)
-                    else None
-                ),
+                island_min_share=island_share,
             )
 
         elif focus_region and focus_protection_requested(
