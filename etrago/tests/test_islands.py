@@ -203,3 +203,42 @@ def test_islands_wired_only_among_themselves(assigned, buses, lines):
         keys,
     )
     assert result["k0"] == result["k1"] == "2"
+
+
+def test_dc_capacity_is_taken_from_links():
+    from etrago.cluster.spatial import _with_dc_capacity
+
+    nan = float("nan")
+    connections = pd.DataFrame(
+        {
+            "bus0": ["a0", "i0", "i1"],
+            "bus1": ["a1", "b4", "b3"],
+            "s_nom": [1000.0, nan, nan],
+        },
+        index=["l0", "DC_7", "DC_9"],
+    )
+    links = pd.DataFrame({"p_nom": [800.0, 50.0]}, index=["7", "8"])
+    result = _with_dc_capacity(connections, links)
+    assert result.loc["l0", "s_nom"] == 1000
+    assert result.loc["DC_7", "s_nom"] == 800
+    assert pd.isna(result.loc["DC_9", "s_nom"])
+    assert pd.isna(connections.loc["DC_7", "s_nom"])
+
+
+def test_island_follows_dc_capacity(assigned, buses, lines):
+    """i1-b3 carries 500 MVA to cluster 1, i0-b4 200 MVA to cluster 2.
+    A 1000 MW DC link i0-b5 tips the island to cluster 2; without its
+    capacity the island would go to cluster 1."""
+    from etrago.cluster.spatial import _attach_islands, _with_dc_capacity
+
+    busmap, medoids = assigned
+    dc_row = pd.DataFrame(
+        {"bus0": ["i0"], "bus1": ["b5"], "s_nom": [float("nan")]},
+        index=["DC_5"],
+    )
+    links = pd.DataFrame({"p_nom": [1000.0]}, index=["5"])
+    connections = _with_dc_capacity(pd.concat([lines, dc_row]), links)
+    result = _attach_islands(
+        busmap, [ISLAND], connections, buses, medoids, partition_of()
+    )
+    assert result["i0"] == result["i1"] == "2"

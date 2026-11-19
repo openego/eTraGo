@@ -995,6 +995,19 @@ def _split_islands(components, weight, n_clusters, island_min_share):
     return kept, islands
 
 
+def _with_dc_capacity(connections, links):
+    """Return a copy of connections in which the DC links appended by
+    preprocessing() (index "DC_<link id>") take p_nom of their link as
+    s_nom where s_nom is missing. Other rows are unchanged."""
+    result = connections.copy()
+    dc_index = result.index[result.index.astype(str).str.startswith("DC_")]
+    p_nom = pd.Series(links["p_nom"].values, index=links.index.astype(str))
+    capacity = p_nom.reindex(dc_index.astype(str).str[len("DC_") :])
+    missing = result.loc[dc_index, "s_nom"].isna().values
+    result.loc[dc_index[missing], "s_nom"] = capacity.values[missing]
+    return result
+
+
 def _attach_islands(
     busmap, islands, connections, buses, medoid_idx, partition_of
 ):

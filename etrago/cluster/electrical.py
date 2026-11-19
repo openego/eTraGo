@@ -45,6 +45,7 @@ if "READTHEDOCS" not in os.environ:
         busmap_ehv_clustering,
         clean_network_after_focus_clustering,
         cluster_zones_from_members,
+        _with_dc_capacity,
         drop_nan_values,
         exact_focus_kmedoids_clustering,
         export_clustering_results,
@@ -1307,6 +1308,15 @@ def run_spatial_clustering(self):
         algorithm = clustering_settings["method"]["algorithm"]
 
         zone_aware = electricity_settings.get("zone_aware", False)
+
+        if zone_aware or electricity_settings.get(
+            "island_rule_in_focus", False
+        ):
+            # Islands are attached by line capacity; give the DC links
+            # appended in preprocessing() their p_nom.
+            elec_network.lines = _with_dc_capacity(
+                elec_network.lines, self.network.links
+            )
 
         exact_focus_clustering_active = (
             bool(focus_region)
