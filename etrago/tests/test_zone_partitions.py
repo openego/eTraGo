@@ -55,3 +55,39 @@ def test_partition_key_with_focus(zone_table):
     assert keys["a2"] == (1, False)
     assert keys["b0"] == (2, False)
     assert keys.nunique() == 3
+
+
+def test_overlapping_parts_of_one_zone_are_merged(buses):
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from etrago.tools.market_zones import assign_zone_partitions
+
+    zones = gpd.GeoDataFrame(
+        {"id": [1, 1, 2]},
+        geometry=[
+            box(8.5, 53.5, 9.95, 55.0),
+            box(9.3, 53.5, 9.95, 55.0),
+            box(9.95, 53.5, 11.5, 55.0),
+        ],
+        crs="EPSG:4326",
+    )
+    table = assign_zone_partitions(buses, ["TEST"], {"TEST": zones})
+    assert table["TEST"].to_dict() == ZONE_OF
+
+
+def test_bus_in_two_zones_is_rejected(buses):
+    import geopandas as gpd
+    import pytest
+    from shapely.geometry import box
+
+    from etrago.tools.market_zones import assign_zone_partitions
+
+    # b0 (10.2, 54.0) lies inside both polygons.
+    zones = gpd.GeoDataFrame(
+        {"id": [1, 2]},
+        geometry=[box(8.5, 53.5, 10.3, 55.0), box(9.95, 53.5, 11.5, 55.0)],
+        crs="EPSG:4326",
+    )
+    with pytest.raises(ValueError, match="more than one market zone"):
+        assign_zone_partitions(buses, ["TEST"], {"TEST": zones})

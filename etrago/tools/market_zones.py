@@ -341,6 +341,8 @@ def assign_zone_partitions(buses, configs, zones_by_config=None):
     integer column per configuration. Without zones_by_config the zones are
     loaded via load_market_zones_from_zenodo(config), looked up at call time
     so that the v2 runner's redirect to the reconstructed files applies.
+    A bus inside overlapping parts of one zone keeps that zone; a bus inside
+    two different zones raises a ValueError.
     """
     german = buses[buses["country"] == "DE"]
     table = pd.DataFrame(index=german.index)
@@ -352,7 +354,17 @@ def assign_zone_partitions(buses, configs, zones_by_config=None):
             zones = load_market_zones_from_zenodo(config)
 
         geo_buses = assign_market_zones_to_bus_dataframe(german, zones)
-        table[config] = geo_buses["id"].astype(int)
+        zone_ids = geo_buses["id"].astype(int)
+
+        # Overlapping polygons give a bus one row per polygon.
+        n_zones = zone_ids.groupby(level=0).nunique()
+        if (n_zones > 1).any():
+            ambiguous = n_zones.index[n_zones > 1]
+            raise ValueError(
+                f"{len(ambiguous)} buses lie in more than one market zone of "
+                f"{config}, e.g. {list(ambiguous[:5])}."
+            )
+        table[config] = zone_ids[~zone_ids.index.duplicated()]
 
     return table
 
