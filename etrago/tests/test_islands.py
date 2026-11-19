@@ -168,3 +168,38 @@ def test_attach_keeps_existing_assignment(assigned, buses, lines):
         result.loc[busmap.index], busmap, check_names=False
     )
     assert set(result.index) == set(buses.index)
+
+
+def test_islands_wired_only_among_themselves(assigned, buses, lines):
+    """No round attaches k0 or k1 by line: k0 (first in the list) goes to
+    the nearest medoid of zone 2, b5 -> cluster 2. k1 then follows its
+    line to k0 in the next round, although its own nearest medoid is b0
+    (cluster 1)."""
+    from etrago.cluster.spatial import _attach_islands
+
+    busmap, medoids = assigned
+    extra_buses = pd.DataFrame(
+        {
+            "x": [10.55, 10.25],
+            "y": [54.5, 54.1],
+            "country": ["DE", "DE"],
+            "carrier": ["AC", "AC"],
+        },
+        index=pd.Index(["k0", "k1"], name="bus_id"),
+    )
+    extra_line = pd.DataFrame(
+        {"bus0": ["k0"], "bus1": ["k1"], "s_nom": [100], "length": [0.5]},
+        index=["lk"],
+    )
+    keys = partition_of()
+    keys["k0"] = (2,)
+    keys["k1"] = (2,)
+    result = _attach_islands(
+        busmap,
+        [pd.Index(["k0"]), pd.Index(["k1"])],
+        pd.concat([lines, extra_line]),
+        pd.concat([buses, extra_buses]),
+        medoids,
+        keys,
+    )
+    assert result["k0"] == result["k1"] == "2"
