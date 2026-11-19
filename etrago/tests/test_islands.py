@@ -2,6 +2,7 @@
 attaching islands to the cluster they are wired to."""
 
 import pandas as pd
+import pytest
 
 from .synthetic_grid import ZONE_OF
 
@@ -57,3 +58,113 @@ def test_partition_with_island_rule_frees_the_cluster(
     assert set(busmap.index) == set(MAIN_1)
     assert busmap.nunique() == 2
     assert [list(c) for c in islands] == [list(ISLAND)]
+
+
+@pytest.fixture
+def assigned():
+    """Hand-made busmap: zone 1 in cluster 0, zone 2 split so that b3
+    (wired to i1 with 500 MVA) and b4 (wired to i0 with 200 MVA) sit in
+    different clusters."""
+    busmap = pd.Series(
+        {
+            "a0": "0",
+            "a1": "0",
+            "a2": "0",
+            "a3": "0",
+            "a4": "0",
+            "a5": "0",
+            "b0": "1",
+            "b1": "1",
+            "b3": "1",
+            "b2": "2",
+            "b4": "2",
+            "b5": "2",
+        },
+        name="cluster",
+    )
+    medoids = pd.Series({0: "a1", 1: "b0", 2: "b5"})
+    return busmap, medoids
+
+
+def partition_of():
+    return pd.Series({bus: (zone,) for bus, zone in ZONE_OF.items()})
+
+
+def test_island_goes_to_cluster_with_most_capacity(assigned, buses, lines):
+    from etrago.cluster.spatial import _attach_islands
+
+    busmap, medoids = assigned
+    result = _attach_islands(
+        busmap, [ISLAND], lines, buses, medoids, partition_of()
+    )
+    assert result["i0"] == result["i1"] == "1"
+
+
+def test_capacity_tie_goes_to_smaller_label(assigned, buses, lines):
+    from etrago.cluster.spatial import _attach_islands
+
+    busmap, medoids = assigned
+    tied = lines.copy()
+    tied.loc[(tied.bus0 == "i0") & (tied.bus1 == "b4"), "s_nom"] = 500
+    result = _attach_islands(
+        busmap, [ISLAND], tied, buses, medoids, partition_of()
+    )
+    assert result["i0"] == "1"
+
+
+def test_island_behind_island_is_attached_in_second_round(
+    assigned, buses, lines
+):
+    from etrago.cluster.spatial import _attach_islands
+
+    busmap, medoids = assigned
+    extra_bus = pd.DataFrame(
+        {"x": [9.9], "y": [54.5], "country": ["DE"], "carrier": ["AC"]},
+        index=pd.Index(["j0"], name="bus_id"),
+    )
+    extra_line = pd.DataFrame(
+        {"bus0": ["j0"], "bus1": ["i1"], "s_nom": [100], "length": [0.1]},
+        index=["lj"],
+    )
+    keys = partition_of()
+    keys["j0"] = (1,)
+    result = _attach_islands(
+        busmap,
+        [pd.Index(["j0"]), ISLAND],
+        pd.concat([lines, extra_line]),
+        pd.concat([buses, extra_bus]),
+        medoids,
+        keys,
+    )
+    assert result["j0"] == result["i1"] == "1"
+
+
+def test_isolated_bus_goes_to_nearest_medoid_of_own_partition(
+    assigned, buses, lines
+):
+    from etrago.cluster.spatial import _attach_islands
+
+    busmap, medoids = assigned
+    # iso (10.5, 54.45) is closest to b5 (10.6, 54.3) -> cluster 2.
+    result = _attach_islands(
+        busmap, [pd.Index(["iso"])], lines, buses, medoids, partition_of()
+    )
+    assert result["iso"] == "2"
+
+
+def test_attach_keeps_existing_assignment(assigned, buses, lines):
+    from etrago.cluster.spatial import _attach_islands
+
+    busmap, medoids = assigned
+    result = _attach_islands(
+        busmap,
+        [ISLAND, pd.Index(["iso"])],
+        lines,
+        buses,
+        medoids,
+        partition_of(),
+    )
+    pd.testing.assert_series_equal(
+        result.loc[busmap.index], busmap, check_names=False
+    )
+    assert set(result.index) == set(buses.index)

@@ -995,6 +995,97 @@ def _split_islands(components, weight, n_clusters, island_min_share):
     return kept, islands
 
 
+def _attach_islands(
+    busmap, islands, connections, buses, medoid_idx, partition_of
+):
+    """Assign each island as a whole to an existing cluster.
+
+    The island goes to the cluster that receives the largest summed s_nom
+    over lines from the island; ties go to the smaller numeric label.
+    Islands wired only to other islands follow in further rounds.
+    Islands without any line go to the nearest medoid (Euclidean on x/y)
+    of their own partition, or of all partitions if theirs has none.
+    If a round attaches nothing (islands wired only among themselves),
+    the first remaining island goes to the nearest medoid, measured from
+    the mean x/y of its buses, and the rounds continue.
+    Returns the extended busmap; existing entries are unchanged.
+    """
+    busmap = busmap.copy()
+    remaining = list(islands)
+
+    while remaining:
+        assigned = busmap.copy()
+        still_open = []
+        for island in remaining:
+            from_island = connections.bus0.isin(island)
+            to_island = connections.bus1.isin(island)
+            # Lines from the island to buses assigned before this round.
+            outward = pd.concat(
+                [
+                    pd.DataFrame(
+                        {
+                            "target": connections.bus1[from_island],
+                            "s_nom": connections.s_nom[from_island],
+                        }
+                    ),
+                    pd.DataFrame(
+                        {
+                            "target": connections.bus0[to_island],
+                            "s_nom": connections.s_nom[to_island],
+                        }
+                    ),
+                ]
+            )
+            outward = outward[outward.target.isin(assigned.index)]
+            if outward.empty:
+                still_open.append(island)
+                continue
+            capacity = outward.groupby(
+                outward.target.map(assigned)
+            ).s_nom.sum()
+            label = min(
+                capacity.index,
+                key=lambda lab: (-capacity[lab], int(lab)),
+            )
+            busmap = pd.concat(
+                [busmap, pd.Series(label, index=island, name=busmap.name)]
+            )
+
+        if len(still_open) == len(remaining):
+            island = still_open.pop(0)
+            label = _nearest_medoid_label(
+                island, buses, medoid_idx, partition_of
+            )
+            busmap = pd.concat(
+                [busmap, pd.Series(label, index=island, name=busmap.name)]
+            )
+        remaining = still_open
+
+    return busmap
+
+
+def _nearest_medoid_label(island, buses, medoid_idx, partition_of):
+    """Return the label of the medoid nearest to the island's mean x/y,
+    preferring medoids in the island's own partition."""
+    own = partition_of[island[0]]
+    candidates = medoid_idx[
+        [partition_of.get(medoid) == own for medoid in medoid_idx]
+    ]
+    if candidates.empty:
+        candidates = medoid_idx
+    centre_x = buses.loc[island, "x"].mean()
+    centre_y = buses.loc[island, "y"].mean()
+    distance = np.hypot(
+        buses.loc[candidates.values, "x"].values - centre_x,
+        buses.loc[candidates.values, "y"].values - centre_y,
+    )
+    nearest = min(
+        range(len(candidates)),
+        key=lambda i: (distance[i], int(candidates.index[i])),
+    )
+    return str(candidates.index[nearest])
+
+
 def _cluster_partition_kmedoids(
     etrago,
     buses,
