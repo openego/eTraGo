@@ -190,6 +190,17 @@ def market_optimization(self):
         self.market_model.export_to_csv_folder(path + "/market_optimization")
 
 
+def _missing_cluster_zones_reason(cluster_zones, config):
+    """Return why cluster zones for config cannot be used, for the warning
+    in build_market_model()."""
+    if cluster_zones is None:
+        return "no cluster zones are available (e.g. network loaded from csv)"
+    return (
+        f"the cluster zones cover {list(cluster_zones.columns)}, not "
+        f"{config} (add it to zone_aware_configs)"
+    )
+
+
 def _log_zone_assignment_difference(net, cluster_zones, config):
     """Log how many German nodes the point-in-polygon test would assign
     to a different zone than the zone-aware clustering."""
@@ -283,10 +294,9 @@ def build_market_model(self, unit_commitment=False):
                 "zone_aware", False
             ):
                 logger.warning(
-                    "zone_aware is set, but no cluster zones for %s are "
-                    "available (e.g. network loaded from csv); falling back "
-                    "to the point-in-polygon assignment.",
-                    market_zones,
+                    "zone_aware is set, but %s; falling back to the "
+                    "point-in-polygon assignment.",
+                    _missing_cluster_zones_reason(cluster_zones, market_zones),
                 )
             busmap, medoid_idx = create_market_zone_busmap(
                 net,
