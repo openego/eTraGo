@@ -1612,6 +1612,41 @@ def zone_aware_kmedoids_clustering(
 
     return busmap, medoid_idx, bus_info
 
+
+def cluster_zones_from_members(busmap, zone_table, weight):
+    """Return a DataFrame cluster label -> zone id per configuration,
+    taking the zone with the largest summed member weight; ties go to the
+    smaller zone id."""
+    # Same member weights as in _allocate_component_clusters().
+    member_weight = (
+        pd.to_numeric(weight.reindex(busmap.index), errors="coerce")
+        .fillna(1)
+        .clip(lower=1)
+    )
+    cluster_zones = {}
+    for config in zone_table.columns:
+        sums = (
+            pd.DataFrame(
+                {
+                    "cluster": busmap.values,
+                    "zone": zone_table[config].reindex(busmap.index).values,
+                    "weight": member_weight.values,
+                }
+            )
+            .groupby(["cluster", "zone"])["weight"]
+            .sum()
+            .reset_index()
+            .sort_values(
+                ["cluster", "weight", "zone"], ascending=[True, False, True]
+            )
+        )
+        cluster_zones[config] = sums.drop_duplicates("cluster").set_index(
+            "cluster"
+        )["zone"]
+    result = pd.DataFrame(cluster_zones)
+    result.index.name = "cluster"
+    return result
+
 def split_focus_buses_from_clustering(
     etrago,
     selected_network,

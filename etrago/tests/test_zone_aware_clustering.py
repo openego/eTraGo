@@ -158,3 +158,26 @@ def test_small_partition_splits_into_components(
     assert busmap["p0"] == busmap["a0"]
     assert busmap["p1"] == busmap["b5"]
     assert busmap["p0"] != busmap["p1"]
+
+
+def test_zone_per_cluster(clustered, zone_table, weight):
+    from etrago.cluster.spatial import cluster_zones_from_members
+
+    busmap, _, _ = clustered
+    cluster_zones = cluster_zones_from_members(busmap, zone_table, weight)
+    assert list(cluster_zones.columns) == ["TEST"]
+    assert set(cluster_zones.index) == set(busmap.unique())
+    # The cluster that took the island is dominated by zone-2 weight.
+    assert cluster_zones.loc[busmap["i1"], "TEST"] == 2
+
+
+def test_zone_per_cluster_tie_goes_to_smaller_zone():
+    """Equal summed weight in zones 2 and 1: the smaller zone id wins,
+    whatever the order of the members."""
+    from etrago.cluster.spatial import cluster_zones_from_members
+
+    busmap = pd.Series({"x": "0", "y": "0", "z": "1"})
+    zone_table = pd.DataFrame({"TEST": {"x": 2, "y": 1, "z": 3}})
+    weight = pd.Series({"x": 5, "y": 5, "z": 1})
+    cluster_zones = cluster_zones_from_members(busmap, zone_table, weight)
+    assert cluster_zones["TEST"].to_dict() == {"0": 1, "1": 3}
