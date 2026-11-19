@@ -37,3 +37,21 @@ def test_zones_are_loaded_through_the_module(buses, zones, monkeypatch):
     table = market_zones.assign_zone_partitions(buses, ["DE2", "DE5"])
     assert calls == ["DE2", "DE5"]
     assert list(table.columns) == ["DE2", "DE5"]
+
+
+def test_partition_key_without_focus(zone_table):
+    from etrago.cluster.spatial import partition_keys
+
+    keys = partition_keys(zone_table)
+    assert keys["a0"] == (1,)
+    assert keys["b0"] == (2,)
+
+
+def test_partition_key_with_focus(zone_table):
+    from etrago.cluster.spatial import partition_keys
+
+    keys = partition_keys(zone_table, focus_ids=pd.Index(["a0", "a1"]))
+    assert keys["a0"] == (1, True)
+    assert keys["a2"] == (1, False)
+    assert keys["b0"] == (2, False)
+    assert keys.nunique() == 3

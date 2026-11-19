@@ -892,6 +892,18 @@ def _export_focus_buses(
     os.makedirs(export_path, exist_ok=True)
     focus_buses.to_csv(os.path.join(export_path, filename))
 
+
+def partition_keys(zone_table, focus_ids=None):
+    """Return a Series bus -> tuple of zone ids, plus an in-focus flag
+    as last element when focus_ids is given."""
+    columns = [zone_table[col] for col in zone_table.columns]
+    if focus_ids is not None:
+        columns.append(
+            pd.Series(zone_table.index.isin(focus_ids), index=zone_table.index)
+        )
+    return pd.Series(list(zip(*columns)), index=zone_table.index, dtype=object)
+
+
 def _allocate_component_clusters(components, weight, n_clusters):
     """Allocate an exact cluster budget across connected components."""
     n_clusters = int(n_clusters)
