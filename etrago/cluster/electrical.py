@@ -41,8 +41,10 @@ logger = logging.getLogger(__name__)
 if "READTHEDOCS" not in os.environ:
 
     from etrago.cluster.spatial import (
+        buses_inside_focus_region,
         busmap_ehv_clustering,
         clean_network_after_focus_clustering,
+        cluster_zones_from_members,
         drop_nan_values,
         exact_focus_kmedoids_clustering,
         export_clustering_results,
@@ -56,7 +58,9 @@ if "READTHEDOCS" not in os.environ:
         strategies_generators,
         strategies_lines,
         strategies_one_ports,
+        zone_aware_kmedoids_clustering,
     )
+    from etrago.tools.market_zones import assign_zone_partitions
     from etrago.tools.utilities import set_control_strategies
 
 
@@ -1153,6 +1157,112 @@ def weighting_for_scenario(network, save=None):
     return weight_normed
 
 
+def _zone_aware_busmap(self, elec_network, weight, n_clusters):
+    """Run zone_aware_kmedoids_clustering() for run_spatial_clustering().
+
+    Stores the zone per cluster as self.cluster_market_zones and exports
+    cluster_market_zones.csv and busmap_zone_aware.csv when
+    export_results_path is set. Returns (busmap, medoid_idx).
+    """
+    clustering_settings = self.args["network_clustering"]
+    method = clustering_settings["method"]
+    settings = clustering_settings["electricity_grid"]
+    zone_aware = settings["zone_aware"]
+    focus_region = method["focus_region"]
+    n_clusters_focus = settings.get("n_clusters_focus")
+
+    if zone_aware not in ("config", "overlay"):
+        raise ValueError(
+            f"zone_aware must be False, 'config' or 'overlay', not "
+            f"{zone_aware!r}."
+        )
+    if method["algorithm"] != "kmedoids-dijkstra":
+        raise ValueError(
+            "Zone-aware clustering supports only "
+            "algorithm='kmedoids-dijkstra'."
+        )
+    if not method["per_country"]:
+        raise ValueError("Zone-aware clustering requires per_country=True.")
+    if focus_region and (
+        settings["cluster_within_focus"] is not True
+        or n_clusters_focus is None
+    ):
+        raise ValueError(
+            "Zone-aware clustering with a focus region requires "
+            "cluster_within_focus=True and an integer n_clusters_focus; "
+            "the weighted focus region is not supported."
+        )
+
+    market_zones = self.args["method"]["market_optimization"]["market_zones"]
+    if zone_aware == "config":
+        if market_zones == "status_quo":
+            raise ValueError(
+                "zone_aware='config' needs a zone configuration in "
+                "market_zones, not 'status_quo'; use 'overlay' instead."
+            )
+        configs = [market_zones]
+    else:
+        configs = list(
+            settings.get("zone_aware_configs", ["DE2", "DE3", "DE4", "DE5"])
+        )
+        if market_zones != "status_quo" and market_zones not in configs:
+            logger.warning(
+                "market_zones=%s is not among zone_aware_configs %s; the "
+                "market stage will use the point-in-polygon assignment.",
+                market_zones,
+                configs,
+            )
+
+    zone_table = assign_zone_partitions(elec_network.buses, configs)
+
+    focus_ids = None
+    if focus_region:
+        focus_ids = buses_inside_focus_region(self, elec_network, focus_region)
+        focus_ids = elec_network.buses.index[
+            elec_network.buses.index.isin(focus_ids)
+        ]
+
+    logger.info(
+        "Zone-aware clustering active (%s, configurations %s, "
+        "island_min_share %s).",
+        zone_aware,
+        configs,
+        settings.get("island_min_share", 0.5),
+    )
+
+    busmap, medoid_idx, bus_info = zone_aware_kmedoids_clustering(
+        self,
+        elec_network,
+        weight,
+        n_clusters,
+        zone_table,
+        focus_ids=focus_ids,
+        n_clusters_focus=n_clusters_focus,
+        island_min_share=settings.get("island_min_share", 0.5),
+        connection_component="lines",
+    )
+
+    cluster_zones = cluster_zones_from_members(busmap, zone_table, weight)
+    self.cluster_market_zones = cluster_zones
+
+    export_path = self.args.get("export_results_path")
+    if export_path:
+        os.makedirs(export_path, exist_ok=True)
+        cluster_zones.to_csv(
+            os.path.join(export_path, "cluster_market_zones.csv")
+        )
+        bus_table = bus_info.copy()
+        bus_table["cluster"] = busmap.reindex(bus_table.index)
+        for config in configs:
+            bus_table[f"{config}_cluster_zone"] = bus_table["cluster"].map(
+                cluster_zones[config]
+            )
+        bus_table.index.name = "bus_id"
+        bus_table.to_csv(os.path.join(export_path, "busmap_zone_aware.csv"))
+
+    return busmap, medoid_idx
+
+
 def run_spatial_clustering(self):
     """
     Main method for running spatial clustering on the electrical network.
@@ -1196,6 +1306,8 @@ def run_spatial_clustering(self):
 
         algorithm = clustering_settings["method"]["algorithm"]
 
+        zone_aware = electricity_settings.get("zone_aware", False)
+
         exact_focus_clustering_active = (
             bool(focus_region)
             and n_clusters_focus is not None
@@ -1204,7 +1316,12 @@ def run_spatial_clustering(self):
         protected_busmap = pd.Series(dtype=str)
         protected_buses = pd.DataFrame()
 
-        if exact_focus_clustering_active:
+        if zone_aware:
+            busmap, medoid_idx = _zone_aware_busmap(
+                self, elec_network, weight, n_clusters
+            )
+
+        elif exact_focus_clustering_active:
             if cluster_within_focus is not True:
                 raise ValueError(
                     "Exact focus clustering requires "
@@ -1226,6 +1343,11 @@ def run_spatial_clustering(self):
                 focus_region=focus_region,
                 n_clusters_focus=n_clusters_focus,
                 connection_component="lines",
+                island_min_share=(
+                    electricity_settings.get("island_min_share", 0.5)
+                    if electricity_settings.get("island_rule_in_focus", False)
+                    else None
+                ),
             )
 
         elif focus_region and focus_protection_requested(
@@ -1268,7 +1390,7 @@ def run_spatial_clustering(self):
 
 
 
-        if exact_focus_clustering_active:
+        if zone_aware or exact_focus_clustering_active:
             # busmap and medoid_idx were already created above.
             pass
 
@@ -1344,6 +1466,7 @@ def run_spatial_clustering(self):
         if (
             not protected_busmap.empty
             or exact_focus_clustering_active
+            or zone_aware
         ):
             clean_network_after_focus_clustering(self.network)
 

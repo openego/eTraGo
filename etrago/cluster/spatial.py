@@ -1289,6 +1289,7 @@ def exact_focus_kmedoids_clustering(
     n_clusters_focus,
     connection_component="lines",
     export_filename="buses_within_focus.csv",
+    island_min_share=None,
 ):
     """Cluster the focus and outside-focus regions separately.
 
@@ -1299,6 +1300,10 @@ def exact_focus_kmedoids_clustering(
         clusters.
     n_clusters_focus
         Exact number of clusters inside the focus region.
+    island_min_share
+        Optional island rule (variant V2): components below the threshold
+        of _split_islands() get no cluster of their own and are attached
+        with _attach_islands(). None keeps the previous behaviour.
     """
     if isinstance(n_clusters_focus, bool):
         raise ValueError(
@@ -1390,31 +1395,54 @@ def exact_focus_kmedoids_clustering(
         label_offset,
     )
 
+    island_rule = {}
+    if island_min_share is not None:
+        island_rule = {"island_min_share": island_min_share}
+
     # Cluster Schleswig-Holstein.
-    focus_busmap, focus_medoids = (
-        _cluster_partition_kmedoids(
-            etrago,
-            focus_buses,
-            connections,
-            weight,
-            n_clusters_focus,
-            label_offset=label_offset,
-            partition_name="focus",
-        )
+    focus_result = _cluster_partition_kmedoids(
+        etrago,
+        focus_buses,
+        connections,
+        weight,
+        n_clusters_focus,
+        label_offset=label_offset,
+        partition_name="focus",
+        **island_rule,
     )
 
     # Cluster the rest of Germany.
-    outside_busmap, outside_medoids = (
-        _cluster_partition_kmedoids(
-            etrago,
-            outside_buses,
-            connections,
-            weight,
-            n_clusters_outside,
-            label_offset=label_offset + n_clusters_focus,
-            partition_name="outside-focus",
-        )
+    outside_result = _cluster_partition_kmedoids(
+        etrago,
+        outside_buses,
+        connections,
+        weight,
+        n_clusters_outside,
+        label_offset=label_offset + n_clusters_focus,
+        partition_name="outside-focus",
+        **island_rule,
     )
+
+    focus_busmap, focus_medoids = focus_result[:2]
+    outside_busmap, outside_medoids = outside_result[:2]
+
+    if island_min_share is not None:
+        # Attach the islands of both regions; an island may follow its
+        # lines across the focus border.
+        region_of = pd.Series(
+            "outside", index=selected_network.buses.index, dtype=object
+        )
+        region_of[focus_ids] = "focus"
+        attached = _attach_islands(
+            pd.concat([focus_busmap, outside_busmap]),
+            focus_result[2] + outside_result[2],
+            connections,
+            selected_network.buses,
+            pd.concat([focus_medoids, outside_medoids]),
+            region_of,
+        )
+        focus_busmap = attached[attached.index.isin(focus_ids)]
+        outside_busmap = attached[~attached.index.isin(focus_ids)]
 
     # Export the focus-region busmap for verification.
     export_path = etrago.args.get("export_results_path")
