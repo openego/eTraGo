@@ -609,6 +609,90 @@ def _market_bus_zones(busmap, cluster_zones, config):
     return table.groupby("market_bus")["zone"].first()
 
 
+def _format_pairs(pairs, values=None):
+    """'(1, 3) 40 MVA, ...' for log messages."""
+    parts = []
+    for pair in pairs:
+        text = str(tuple(int(zone) for zone in pair))
+        if values is not None:
+            text += f" {values[pair]:.0f} MVA"
+        parts.append(text)
+    return ", ".join(parts)
+
+
+def compensate_interzonal_capacity(net, link_names, zone_of_bus, real):
+    """Scale the transshipment links between two German zones to the real
+    border capacity of their zone pair.
+
+    link_names are the transshipment links, zone_of_bus maps market buses
+    to zone ids, real is a Series indexed by (zone0, zone1) with zone0 <
+    zone1. p_nom, p_nom_min and p_nom_max of all links of a pair are
+    multiplied by real / summed p_nom. Pairs without link and links
+    without real capacity are logged as warnings and left unchanged.
+    Returns a DataFrame indexed by pair with columns model, real, factor.
+    """
+    pair_names = ["zone0", "zone1"]
+    real = pd.Series(real, dtype=float)
+    if not isinstance(real.index, pd.MultiIndex):
+        real.index = pd.MultiIndex.from_tuples(real.index, names=pair_names)
+    real.index.names = pair_names
+
+    names = pd.Index(link_names).astype(str)
+    links = net.links.loc[names[names.isin(net.links.index)]]
+    zone0 = links.bus0.astype(str).map(zone_of_bus)
+    zone1 = links.bus1.astype(str).map(zone_of_bus)
+    german = zone0.notna() & zone1.notna() & (zone0 != zone1)
+    links = links[german]
+    zone0, zone1 = zone0[german].astype(int), zone1[german].astype(int)
+    low = zone0.where(zone0 < zone1, zone1)
+    high = zone1.where(zone0 < zone1, zone0)
+
+    model = links.p_nom.groupby([low, high]).sum()
+    model.index.names = pair_names
+
+    no_link = real.index.difference(model.index)
+    if len(no_link):
+        logger.warning(
+            "Interzonal capacity compensation: no transshipment link for "
+            "zone pairs with real border capacity, left out: %s",
+            _format_pairs(no_link, real),
+        )
+    no_real = model.index.difference(real.index)
+    no_real = no_real.append(model.index[model == 0]).unique()
+    if len(no_real):
+        logger.warning(
+            "Interzonal capacity compensation: links of zone pairs without "
+            "real border capacity or without model capacity left "
+            "unchanged: %s",
+            _format_pairs(no_real),
+        )
+
+    pairs = model.index.intersection(real.index)
+    pairs = pairs[model[pairs] > 0]
+    table = pd.DataFrame({"model": model[pairs], "real": real[pairs]})
+    table["factor"] = table["real"] / table["model"]
+
+    link_factor = pd.Series(
+        table["factor"]
+        .reindex(pd.MultiIndex.from_arrays([low, high], names=pair_names))
+        .values,
+        index=links.index,
+    ).dropna()
+    columns = ["p_nom", "p_nom_min", "p_nom_max"]
+    net.links.loc[link_factor.index, columns] = net.links.loc[
+        link_factor.index, columns
+    ].mul(link_factor, axis=0)
+
+    logger.info(
+        "Interzonal capacity compensation for %s zone pairs: %.1f GW in "
+        "the model, %.1f GW real border capacity",
+        len(table),
+        table["model"].sum() / 1e3,
+        table["real"].sum() / 1e3,
+    )
+    return table
+
+
 def fix_interzonal_capacity(network, scope="all", german=None):
     """Make links between two electricity market zones non-extendable.
 
