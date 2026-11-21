@@ -250,6 +250,7 @@ def build_market_model(self, unit_commitment=False):
     )
 
     market_zones = self.args["method"]["market_optimization"]["market_zones"]
+    uses_cluster_zones = False
 
     if market_zones == "status_quo":
         df = pd.DataFrame(
@@ -289,6 +290,7 @@ def build_market_model(self, unit_commitment=False):
                 market_zones,
             )
             _log_zone_assignment_difference(net, cluster_zones, market_zones)
+            uses_cluster_zones = True
         else:
             if self.args["network_clustering"]["electricity_grid"].get(
                 "zone_aware", False
@@ -364,6 +366,9 @@ def build_market_model(self, unit_commitment=False):
     # net.buses.loc[net.buses.carrier == 'AC', 'carrier'] = "DC"
 
     set_interzonal_transfer_limits(self, net, busmap, ac.index)
+    _apply_capacity_compensation(
+        self, net, busmap, ac.index, uses_cluster_zones
+    )
 
     net.generators_t.p_max_pu = self.network_tsa.generators_t.p_max_pu
 
@@ -691,6 +696,37 @@ def compensate_interzonal_capacity(net, link_names, zone_of_bus, real):
         table["real"].sum() / 1e3,
     )
     return table
+
+
+def _apply_capacity_compensation(
+    self, net, busmap, link_names, uses_cluster_zones
+):
+    """Run compensate_interzonal_capacity() for build_market_model() when
+    interzonal_capacity_compensation is set. Raises a ValueError when the
+    market stage does not use cluster zones or self.real_border_capacity is
+    missing. Returns the table of compensate_interzonal_capacity() or None.
+    """
+    settings = self.args["method"]["market_optimization"]
+    if not settings.get("interzonal_capacity_compensation", False):
+        return None
+    if not uses_cluster_zones:
+        raise ValueError(
+            "interzonal_capacity_compensation needs the cluster zones of the "
+            "zone-aware clustering for market_zones; the market stage uses "
+            "another zone assignment."
+        )
+    real = getattr(self, "real_border_capacity", None)
+    if real is None:
+        raise ValueError(
+            "interzonal_capacity_compensation needs real_border_capacity "
+            "from the zone-aware clustering."
+        )
+    config = settings["market_zones"]
+    zone_of_bus = _market_bus_zones(busmap, self.cluster_market_zones, config)
+    real = real[real["config"] == config].set_index(["zone0", "zone1"])
+    return compensate_interzonal_capacity(
+        net, link_names, zone_of_bus, real["s_nom"]
+    )
 
 
 def fix_interzonal_capacity(network, scope="all", german=None):
