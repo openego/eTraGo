@@ -61,7 +61,10 @@ if "READTHEDOCS" not in os.environ:
         strategies_one_ports,
         zone_aware_kmedoids_clustering,
     )
-    from etrago.tools.market_zones import assign_zone_partitions
+    from etrago.tools.market_zones import (
+        assign_zone_partitions,
+        real_border_capacity,
+    )
     from etrago.tools.utilities import set_control_strategies
 
 
@@ -1175,9 +1178,11 @@ def _island_rule_share(settings, exact_focus_active):
 def _zone_aware_busmap(self, elec_network, weight, n_clusters):
     """Run zone_aware_kmedoids_clustering() for run_spatial_clustering().
 
-    Stores the zone per cluster as self.cluster_market_zones and exports
-    cluster_market_zones.csv and busmap_zone_aware.csv when
-    export_results_path is set. Returns (busmap, medoid_idx).
+    Stores the zone per cluster as self.cluster_market_zones and the border
+    capacity of the original grid as self.real_border_capacity, and exports
+    cluster_market_zones.csv, real_border_capacity.csv and
+    busmap_zone_aware.csv when export_results_path is set. Returns
+    (busmap, medoid_idx).
     """
     clustering_settings = self.args["network_clustering"]
     method = clustering_settings["method"]
@@ -1259,12 +1264,21 @@ def _zone_aware_busmap(self, elec_network, weight, n_clusters):
 
     cluster_zones = cluster_zones_from_members(busmap, zone_table, weight)
     self.cluster_market_zones = cluster_zones
+    # Border capacity of the original grid, for
+    # interzonal_capacity_compensation in the market stage.
+    self.real_border_capacity = real_border_capacity(
+        self.network.lines, zone_table
+    )
 
     export_path = self.args.get("export_results_path")
     if export_path:
         os.makedirs(export_path, exist_ok=True)
         cluster_zones.to_csv(
             os.path.join(export_path, "cluster_market_zones.csv")
+        )
+        self.real_border_capacity.to_csv(
+            os.path.join(export_path, "real_border_capacity.csv"),
+            index=False,
         )
         bus_table = bus_info.copy()
         bus_table["cluster"] = busmap.reindex(bus_table.index)
