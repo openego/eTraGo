@@ -385,6 +385,45 @@ def assign_zone_partitions(buses, configs, zones_by_config=None):
     return table
 
 
+def real_border_capacity(lines, zone_table):
+    """Return the summed s_nom of the AC lines between German buses of
+    different zones, per configuration of zone_table.
+
+    Columns: config, zone0, zone1 (zone0 < zone1), s_nom. Lines with a bus
+    outside zone_table (abroad) and lines with another carrier than "AC"
+    are ignored.
+    """
+    ac = lines[
+        (lines["carrier"] == "AC")
+        & lines["bus0"].isin(zone_table.index)
+        & lines["bus1"].isin(zone_table.index)
+    ]
+    frames = []
+    for config in zone_table.columns:
+        zone0 = ac["bus0"].map(zone_table[config]).astype(int)
+        zone1 = ac["bus1"].map(zone_table[config]).astype(int)
+        border = zone0 != zone1
+        frames.append(
+            pd.DataFrame(
+                {
+                    "config": config,
+                    "zone0": zone0.where(zone0 < zone1, zone1),
+                    "zone1": zone1.where(zone0 < zone1, zone0),
+                    "s_nom": ac["s_nom"],
+                }
+            )[border]
+        )
+    columns = ["config", "zone0", "zone1", "s_nom"]
+    if not frames:
+        return pd.DataFrame(columns=columns)
+    return (
+        pd.concat(frames)
+        .groupby(["config", "zone0", "zone1"], sort=False)["s_nom"]
+        .sum()
+        .reset_index()[columns]
+    )
+
+
 def assign_market_zone_column_to_network(
     network, market_zones, source="Reconstructed"
 ):
