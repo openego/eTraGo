@@ -587,6 +587,28 @@ def _in_scope(n_german, scope):
     }[scope]
 
 
+def _market_bus_zones(busmap, cluster_zones, config):
+    """Return a Series market bus -> zone id of config for the market buses
+    that hold German cluster nodes. busmap maps cluster nodes to market
+    buses; a market bus with nodes of more than one zone raises a
+    ValueError."""
+    zones = cluster_zones[config].copy()
+    zones.index = zones.index.astype(str)
+    bm = pd.Series(busmap).astype(str)
+    bm.index = bm.index.astype(str)
+    nodes = zones.index.intersection(bm.index)
+    table = pd.DataFrame({"market_bus": bm[nodes], "zone": zones[nodes]})
+
+    n_zones = table.groupby("market_bus")["zone"].nunique()
+    if (n_zones > 1).any():
+        mixed = n_zones.index[n_zones > 1]
+        raise ValueError(
+            f"{len(mixed)} market buses hold cluster nodes of more than one "
+            f"zone of {config}, e.g. {list(mixed[:5])}."
+        )
+    return table.groupby("market_bus")["zone"].first()
+
+
 def fix_interzonal_capacity(network, scope="all", german=None):
     """Make links between two electricity market zones non-extendable.
 
