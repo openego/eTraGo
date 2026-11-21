@@ -254,3 +254,27 @@ def test_wiring_uses_config_of_market_zones():
     assert net.links.loc["t_1", "p_nom"] == 200.0
     assert net.links.loc["t_2", "p_nom"] == 25.0
     assert table["real"].sum() == 275.0
+
+
+def test_wiring_skips_status_quo(caplog):
+    from etrago.execute.market_optimization import (
+        _apply_capacity_compensation,
+    )
+
+    settings = {
+        "market_zones": "status_quo",
+        "interzonal_capacity_compensation": True,
+    }
+    fake = _fake_self(settings, REAL)
+    net = SimpleNamespace(links=_links())
+
+    with caplog.at_level(
+        logging.INFO, logger="etrago.execute.market_optimization"
+    ):
+        result = _apply_capacity_compensation(
+            fake, net, BUSMAP, pd.Index(["t_1"]), False
+        )
+
+    assert result is None
+    assert net.links.equals(_links())
+    assert "status_quo" in caplog.text

@@ -702,12 +702,20 @@ def _apply_capacity_compensation(
     self, net, busmap, link_names, uses_cluster_zones
 ):
     """Run compensate_interzonal_capacity() for build_market_model() when
-    interzonal_capacity_compensation is set. Raises a ValueError when the
-    market stage does not use cluster zones or self.real_border_capacity is
-    missing. Returns the table of compensate_interzonal_capacity() or None.
+    interzonal_capacity_compensation is set. With market_zones="status_quo"
+    there is no German zone border and nothing changes. Raises a ValueError
+    when the market stage does not use cluster zones or
+    self.real_border_capacity is missing. Returns the table of
+    compensate_interzonal_capacity() or None.
     """
     settings = self.args["method"]["market_optimization"]
     if not settings.get("interzonal_capacity_compensation", False):
+        return None
+    if settings["market_zones"] == "status_quo":
+        logger.info(
+            "interzonal_capacity_compensation has no effect with "
+            "market_zones='status_quo' (no German zone borders)."
+        )
         return None
     if not uses_cluster_zones:
         raise ValueError(
