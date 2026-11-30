@@ -41,11 +41,11 @@ logger = logging.getLogger(__name__)
 if "READTHEDOCS" not in os.environ:
 
     from etrago.cluster.spatial import (
+        _with_dc_capacity,
         buses_inside_focus_region,
         busmap_ehv_clustering,
         clean_network_after_focus_clustering,
         cluster_zones_from_members,
-        _with_dc_capacity,
         drop_nan_values,
         exact_focus_kmedoids_clustering,
         export_clustering_results,
@@ -1162,9 +1162,24 @@ def weighting_for_scenario(network, save=None):
 
 
 def _island_rule_share(settings, exact_focus_active):
-    """Return island_min_share for exact_focus_kmedoids_clustering() when
-    island_rule_in_focus is set, else None. The island rule needs exact
-    focus clustering (focus_region and n_clusters_focus)."""
+    """Return island_min_share for exact_focus_kmedoids_clustering().
+
+    The island rule needs exact focus clustering (focus_region and an
+    integer n_clusters_focus).
+
+    Parameters
+    ----------
+    settings : dict
+        Settings of network_clustering["electricity_grid"].
+    exact_focus_active : bool
+        True if exact focus clustering is active.
+
+    Returns
+    -------
+    float or None
+        island_min_share (default 0.5) if island_rule_in_focus is set,
+        otherwise None.
+    """
     if not settings.get("island_rule_in_focus", False):
         return None
     if not exact_focus_active:
@@ -1176,13 +1191,28 @@ def _island_rule_share(settings, exact_focus_active):
 
 
 def _zone_aware_busmap(self, elec_network, weight, n_clusters):
-    """Run zone_aware_kmedoids_clustering() for run_spatial_clustering().
+    """Run the zone-aware clustering for run_spatial_clustering().
 
-    Stores the zone per cluster as self.cluster_market_zones and the border
-    capacity of the original grid as self.real_border_capacity, and exports
-    cluster_market_zones.csv, real_border_capacity.csv and
-    busmap_zone_aware.csv when export_results_path is set. Returns
-    (busmap, medoid_idx).
+    Stores the zone per cluster as self.cluster_market_zones and the
+    border capacity of the original grid as self.real_border_capacity.
+    When export_results_path is set, exports cluster_market_zones.csv,
+    real_border_capacity.csv and busmap_zone_aware.csv.
+
+    Parameters
+    ----------
+    elec_network : pypsa.Network
+        Electricity network to be clustered.
+    weight : pandas.Series
+        Weight per bus.
+    n_clusters : int
+        Number of German AC clusters.
+
+    Returns
+    -------
+    busmap : pandas.Series
+        Cluster label per bus.
+    medoid_idx : pandas.Series
+        Medoid bus per cluster label.
     """
     clustering_settings = self.args["network_clustering"]
     method = clustering_settings["method"]

@@ -304,13 +304,34 @@ def create_market_zone_busmap(net, market_zones, source="Reconstructed"):
 def create_market_zone_busmap_from_clusters(
     net, cluster_zones, config, zones=None
 ):
-    """Like create_market_zone_busmap(), but German buses take their zone
+    """Create the market-zone busmap from the zones of the clusters.
+
+    Like create_market_zone_busmap(), but German buses take their zone
     from cluster_zones[config] instead of a point-in-polygon test.
-    Foreign buses keep the point-in-polygon zone of the old path (a foreign
-    bus inside a zone polygon joins that zone, otherwise its country).
-    Without zones they are loaded via load_market_zones_from_zenodo(config).
-    Labels follow the same rule: "Zone_<id>" or country, then
-    groupby("marketzone").ngroup()."""
+    Foreign buses keep the point-in-polygon zone of the old path (a
+    foreign bus inside a zone polygon joins that zone, otherwise its
+    country). Labels follow the same rule: "Zone_<id>" or country, then
+    groupby("marketzone").ngroup().
+
+    Parameters
+    ----------
+    net : pypsa.Network
+        Network to be clustered to market zones.
+    cluster_zones : pandas.DataFrame
+        Zone id per cluster bus and configuration.
+    config : str
+        Zone configuration, e.g. "DE5".
+    zones : geopandas.GeoDataFrame, optional
+        Zone polygons; by default loaded via
+        load_market_zones_from_zenodo(config).
+
+    Returns
+    -------
+    busmap : pandas.Series
+        Market bus per bus.
+    medoid_idx : pandas.Series
+        Empty series, as in create_market_zone_busmap().
+    """
     german = net.buses["country"] == "DE"
     zone_id = cluster_zones[config].reindex(net.buses.index).astype(float)
     zone_id = zone_id.where(german)
@@ -351,14 +372,28 @@ def create_market_zone_busmap_from_clusters(
 
 
 def assign_zone_partitions(buses, configs, zones_by_config=None):
-    """Return the market-zone id of every German bus for each configuration.
+    """Return the market-zone id of every German bus per configuration.
 
-    Returns a DataFrame indexed by bus id (country == "DE" only) with one
-    integer column per configuration. Without zones_by_config the zones are
-    loaded via load_market_zones_from_zenodo(config), looked up at call time
-    so that the v2 runner's redirect to the reconstructed files applies.
-    A bus inside overlapping parts of one zone keeps that zone; a bus inside
-    two different zones raises a ValueError.
+    A bus inside overlapping parts of one zone keeps that zone; a bus
+    inside two different zones raises a ValueError.
+
+    Parameters
+    ----------
+    buses : pandas.DataFrame
+        Buses with country, x and y.
+    configs : list of str
+        Zone configurations, e.g. ["DE2", "DE5"].
+    zones_by_config : dict, optional
+        Zone polygons per configuration. By default they are loaded
+        via load_market_zones_from_zenodo(config), looked up at call
+        time so that the v2 runner's redirect to the reconstructed files
+        applies.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Indexed by bus id (country == "DE" only) with one integer column
+        per configuration.
     """
     german = buses[buses["country"] == "DE"]
     table = pd.DataFrame(index=german.index)
@@ -386,12 +421,23 @@ def assign_zone_partitions(buses, configs, zones_by_config=None):
 
 
 def real_border_capacity(lines, zone_table):
-    """Return the summed s_nom of the AC lines between German buses of
-    different zones, per configuration of zone_table.
+    """Return the AC line capacity between German zones.
 
-    Columns: config, zone0, zone1 (zone0 < zone1), s_nom. Lines with a bus
+    Summed s_nom per configuration and zone pair. Lines with a bus
     outside zone_table (abroad) and lines with another carrier than "AC"
     are ignored.
+
+    Parameters
+    ----------
+    lines : pandas.DataFrame
+        Lines of the original grid with bus0, bus1, carrier and s_nom.
+    zone_table : pandas.DataFrame
+        Zone id per German bus and configuration.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns config, zone0, zone1 (zone0 < zone1) and s_nom.
     """
     ac = lines[
         (lines["carrier"] == "AC")
