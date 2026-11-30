@@ -192,7 +192,6 @@ args = {
             # attached to a neighbouring cluster
             "island_min_share": 0.5,
             # island rule in exact focus clustering without zones
-            # (variant V2)
             "island_rule_in_focus": False,
         },
         "gas_grids": {

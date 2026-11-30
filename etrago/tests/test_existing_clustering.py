@@ -17,9 +17,8 @@
 
 # File description
 """
-Characterisation tests: pin the behaviour of the existing team code
-at 47e04aac before anything is changed. They must pass unchanged
-after every task of the zone-aware clustering plan.
+Characterisation tests: pin the behaviour of the clustering code that
+the zone-aware clustering builds on. They must pass unchanged.
 """
 
 import pandas as pd

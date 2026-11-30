@@ -17,8 +17,8 @@
 
 # File description
 """
-Tasks 4 to 6: island threshold, partition clustering with islands,
-attaching islands to the cluster they are wired to.
+Island threshold, partition clustering with islands, attaching
+islands to the cluster they are wired to.
 """
 
 import pandas as pd
@@ -283,9 +283,10 @@ def test_kept_components_fit_the_budget():
 
 
 def test_island_prefers_cluster_of_own_region(assigned, buses, lines):
-    """Variant V2: the island sits in the focus region together with
-    cluster 2 (b2, b4, b5). Its 200 MVA to b4 win over 500 MVA to b3 in
-    the outside cluster 1 when the own region is preferred."""
+    """Island rule in focus clustering: the island sits in the focus
+    region together with cluster 2 (b2, b4, b5). Its 200 MVA to b4 win
+    over 500 MVA to b3 in the outside cluster 1 when the own region is
+    preferred."""
     from etrago.cluster.spatial import _attach_islands
 
     busmap, medoids = assigned

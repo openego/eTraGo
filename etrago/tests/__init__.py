@@ -17,7 +17,7 @@
 
 # File description
 """
-Tests of the SPREAD.SH and thesis extensions of eTraGo.
+Unit tests for eTraGo.
 """
 
 __copyright__ = "Europa-Universität Flensburg"

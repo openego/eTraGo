@@ -1426,7 +1426,7 @@ def exact_focus_kmedoids_clustering(
     n_clusters_focus
         Exact number of clusters inside the focus region.
     island_min_share
-        Optional island rule (variant V2): components below the
+        Optional island rule: components below the
         threshold of _split_islands() get no cluster of their own and
         are attached with _attach_islands(). None keeps the previous
         behaviour.

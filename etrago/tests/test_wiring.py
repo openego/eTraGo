@@ -17,7 +17,7 @@
 
 # File description
 """
-Tasks 12c and 12d: guard rails of the wiring in electrical.py and
+Guard rails of the wiring in electrical.py and
 market_optimization.py.
 """
 

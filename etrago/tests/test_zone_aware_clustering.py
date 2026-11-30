@@ -17,8 +17,8 @@
 
 # File description
 """
-Tasks 7 to 9: zone-aware clustering end to end on the synthetic grid,
-zone per cluster, market busmap from cluster zones.
+Zone-aware clustering end to end on the synthetic grid, zone per
+cluster, market busmap from cluster zones.
 """
 
 from types import SimpleNamespace

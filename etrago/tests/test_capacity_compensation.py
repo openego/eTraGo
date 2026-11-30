@@ -17,8 +17,8 @@
 
 # File description
 """
-Tasks 13 to 16: interzonal capacity compensation (real border capacity
-per zone pair in the market model).
+Interzonal capacity compensation (real border capacity per zone pair
+in the market model).
 """
 
 from types import SimpleNamespace
@@ -58,7 +58,7 @@ def _as_dict(real):
     }
 
 
-# Task 13: real_border_capacity()
+# real_border_capacity()
 
 
 def test_real_border_capacity_per_config():
@@ -83,7 +83,7 @@ def test_real_border_capacity_ignores_foreign_and_dc():
     assert real.s_nom.sum() == 250.0 + 300.0 + 750.0
 
 
-# Task 14: _market_bus_zones()
+# _market_bus_zones()
 
 
 def test_market_bus_zones():
@@ -107,7 +107,7 @@ def test_market_bus_zones_rejects_mixed_market_bus():
         _market_bus_zones(busmap, cluster_zones, "DE4")
 
 
-# Task 15: compensate_interzonal_capacity()
+# compensate_interzonal_capacity()
 
 
 def _links():
@@ -189,7 +189,7 @@ def test_compensation_keeps_link_without_real_capacity(caplog):
     assert (1, 3) not in table.index
 
 
-# Task 16: _apply_capacity_compensation() (wiring in build_market_model)
+# _apply_capacity_compensation() (wiring in build_market_model)
 
 
 def _fake_self(settings, real=None):

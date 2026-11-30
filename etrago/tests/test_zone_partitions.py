@@ -17,7 +17,7 @@
 
 # File description
 """
-Tasks 2 and 3: zone per original bus and partition keys.
+Zone per original bus and partition keys.
 """
 
 import pandas as pd
@@ -46,9 +46,9 @@ def test_zone_per_german_bus(buses, zones):
 
 
 def test_zones_are_loaded_through_the_module(buses, zones, monkeypatch):
-    """The v2 runner redirects
-    market_zones.load_market_zones_from_zenodo to the reconstructed
-    shapefiles; the new function must use it."""
+    """A caller may redirect
+    market_zones.load_market_zones_from_zenodo, e.g. to reconstructed
+    shapefiles; assign_zone_partitions() must use the redirect."""
     import etrago.tools.market_zones as market_zones
 
     calls = []

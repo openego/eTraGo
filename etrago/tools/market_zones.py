@@ -386,8 +386,8 @@ def assign_zone_partitions(buses, configs, zones_by_config=None):
     zones_by_config : dict, optional
         Zone polygons per configuration. By default they are loaded
         via load_market_zones_from_zenodo(config), looked up at call
-        time so that the v2 runner's redirect to the reconstructed files
-        applies.
+        time so that a redirect of that function (e.g. to reconstructed
+        shapefiles) applies.
 
     Returns
     -------
