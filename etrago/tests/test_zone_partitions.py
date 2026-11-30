@@ -1,8 +1,33 @@
-"""Tasks 2 and 3: zone per original bus and partition keys."""
+# -*- coding: utf-8 -*-
+# Copyright 2026 Europa-Universität Flensburg
+#
+# This program is free software; you can redistribute it and/or
+# modify it under the terms of the GNU Affero General Public License as
+# published by the Free Software Foundation; either version 3 of the
+# License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public
+# License along with this program.  If not, see
+# <http://www.gnu.org/licenses/>.
+
+# File description
+"""
+Tasks 2 and 3: zone per original bus and partition keys.
+"""
 
 import pandas as pd
 
 from .synthetic_grid import ZONE_OF
+
+__copyright__ = "Europa-Universität Flensburg"
+__license__ = "GNU Affero General Public License Version 3 (AGPL-3.0)"
+__url__ = "https://github.com/openego/eTraGo/blob/main/LICENSE"
+__author__ = "TomNoldin"
 
 
 def test_zone_per_german_bus(buses, zones):
@@ -21,8 +46,9 @@ def test_zone_per_german_bus(buses, zones):
 
 
 def test_zones_are_loaded_through_the_module(buses, zones, monkeypatch):
-    """The v2 runner redirects market_zones.load_market_zones_from_zenodo
-    to the reconstructed shapefiles; the new function must use it."""
+    """The v2 runner redirects
+    market_zones.load_market_zones_from_zenodo to the reconstructed
+    shapefiles; the new function must use it."""
     import etrago.tools.market_zones as market_zones
 
     calls = []
@@ -58,8 +84,8 @@ def test_partition_key_with_focus(zone_table):
 
 
 def test_overlapping_parts_of_one_zone_are_merged(buses):
-    import geopandas as gpd
     from shapely.geometry import box
+    import geopandas as gpd
 
     from etrago.tools.market_zones import assign_zone_partitions
 
@@ -77,9 +103,9 @@ def test_overlapping_parts_of_one_zone_are_merged(buses):
 
 
 def test_bus_in_two_zones_is_rejected(buses):
+    from shapely.geometry import box
     import geopandas as gpd
     import pytest
-    from shapely.geometry import box
 
     from etrago.tools.market_zones import assign_zone_partitions
 

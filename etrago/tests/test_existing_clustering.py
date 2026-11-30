@@ -1,6 +1,26 @@
-"""Characterisation tests: pin the behaviour of the existing team code
+# -*- coding: utf-8 -*-
+# Copyright 2026 Europa-Universität Flensburg
+#
+# This program is free software; you can redistribute it and/or
+# modify it under the terms of the GNU Affero General Public License as
+# published by the Free Software Foundation; either version 3 of the
+# License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public
+# License along with this program.  If not, see
+# <http://www.gnu.org/licenses/>.
+
+# File description
+"""
+Characterisation tests: pin the behaviour of the existing team code
 at 47e04aac before anything is changed. They must pass unchanged
-after every task of the zone-aware clustering plan."""
+after every task of the zone-aware clustering plan.
+"""
 
 import pandas as pd
 import pytest
@@ -13,6 +33,11 @@ from etrago.cluster.spatial import (
 from etrago.tools.market_zones import assign_market_zones_to_bus_dataframe
 
 from .synthetic_grid import ZONE_OF
+
+__copyright__ = "Europa-Universität Flensburg"
+__license__ = "GNU Affero General Public License Version 3 (AGPL-3.0)"
+__url__ = "https://github.com/openego/eTraGo/blob/main/LICENSE"
+__author__ = "TomNoldin"
 
 
 def zone_buses(buses, zone):

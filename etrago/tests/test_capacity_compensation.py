@@ -1,14 +1,41 @@
-"""Tasks 13 to 16: interzonal capacity compensation (real border capacity
-per zone pair in the market model)."""
+# -*- coding: utf-8 -*-
+# Copyright 2026 Europa-Universität Flensburg
+#
+# This program is free software; you can redistribute it and/or
+# modify it under the terms of the GNU Affero General Public License as
+# published by the Free Software Foundation; either version 3 of the
+# License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public
+# License along with this program.  If not, see
+# <http://www.gnu.org/licenses/>.
 
-import logging
+# File description
+"""
+Tasks 13 to 16: interzonal capacity compensation (real border capacity
+per zone pair in the market model).
+"""
+
 from types import SimpleNamespace
+import logging
 
 import numpy as np
 import pandas as pd
 import pytest
 
-# Original-grid buses a-e are German, x is foreign (not in the zone table).
+__copyright__ = "Europa-Universität Flensburg"
+__license__ = "GNU Affero General Public License Version 3 (AGPL-3.0)"
+__url__ = "https://github.com/openego/eTraGo/blob/main/LICENSE"
+__author__ = "TomNoldin"
+
+
+# Original-grid buses a-e are German, x is foreign (not in the zone
+# table).
 ZONE_TABLE = pd.DataFrame(
     {"DE4": [1, 1, 2, 3, 2], "DE2": [1, 1, 1, 2, 2]},
     index=["a", "b", "c", "d", "e"],
@@ -250,7 +277,8 @@ def test_wiring_uses_config_of_market_zones():
         fake, net, BUSMAP, pd.Index(["t_1", "t_2", "t_5"]), True
     )
 
-    # DE4 rows only: (1, 2) -> 250 and (2, 3) -> 25, the DE2 row is ignored.
+    # DE4 rows only: (1, 2) -> 250 and (2, 3) -> 25, the DE2 row is
+    # ignored.
     assert net.links.loc["t_1", "p_nom"] == 200.0
     assert net.links.loc["t_2", "p_nom"] == 25.0
     assert table["real"].sum() == 275.0

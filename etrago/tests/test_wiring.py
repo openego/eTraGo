@@ -1,8 +1,33 @@
-"""Tasks 12c and 12d: guard rails of the wiring in electrical.py and
-market_optimization.py."""
+# -*- coding: utf-8 -*-
+# Copyright 2026 Europa-Universität Flensburg
+#
+# This program is free software; you can redistribute it and/or
+# modify it under the terms of the GNU Affero General Public License as
+# published by the Free Software Foundation; either version 3 of the
+# License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public
+# License along with this program.  If not, see
+# <http://www.gnu.org/licenses/>.
+
+# File description
+"""
+Tasks 12c and 12d: guard rails of the wiring in electrical.py and
+market_optimization.py.
+"""
 
 import pandas as pd
 import pytest
+
+__copyright__ = "Europa-Universität Flensburg"
+__license__ = "GNU Affero General Public License Version 3 (AGPL-3.0)"
+__url__ = "https://github.com/openego/eTraGo/blob/main/LICENSE"
+__author__ = "TomNoldin"
 
 
 def test_island_rule_off_gives_none():

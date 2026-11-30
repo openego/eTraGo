@@ -1,4 +1,23 @@
-"""Synthetic two-zone grid shared by the zone-aware clustering tests.
+# -*- coding: utf-8 -*-
+# Copyright 2026 Europa-Universität Flensburg
+#
+# This program is free software; you can redistribute it and/or
+# modify it under the terms of the GNU Affero General Public License as
+# published by the Free Software Foundation; either version 3 of the
+# License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public
+# License along with this program.  If not, see
+# <http://www.gnu.org/licenses/>.
+
+# File description
+"""
+Synthetic two-zone grid shared by the zone-aware clustering tests.
 
 The synthetic grid has two bidding zones split at x = 9.95:
 
@@ -13,6 +32,12 @@ The synthetic grid has two bidding zones split at x = 9.95:
   so they form an island of the zone-1 partition.
 - iso lies in zone 2 and has no line at all.
 """
+
+__copyright__ = "Europa-Universität Flensburg"
+__license__ = "GNU Affero General Public License Version 3 (AGPL-3.0)"
+__url__ = "https://github.com/openego/eTraGo/blob/main/LICENSE"
+__author__ = "TomNoldin"
+
 
 BUSES = {
     # bus: (x, y, weight)

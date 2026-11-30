@@ -1,21 +1,46 @@
-"""Shared fixtures for the zone-aware clustering tests.
+# -*- coding: utf-8 -*-
+# Copyright 2026 Europa-Universität Flensburg
+#
+# This program is free software; you can redistribute it and/or
+# modify it under the terms of the GNU Affero General Public License as
+# published by the Free Software Foundation; either version 3 of the
+# License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public
+# License along with this program.  If not, see
+# <http://www.gnu.org/licenses/>.
+
+# File description
+"""
+Shared fixtures for the zone-aware clustering tests.
 
 The grid itself is described in synthetic_grid.py.
 """
 
 from types import SimpleNamespace
 
+from shapely.geometry import box
 import geopandas as gpd
 import pandas as pd
 import pytest
-from shapely.geometry import box
 
 from .synthetic_grid import BUSES, LINES, ZONE_OF
+
+__copyright__ = "Europa-Universität Flensburg"
+__license__ = "GNU Affero General Public License Version 3 (AGPL-3.0)"
+__url__ = "https://github.com/openego/eTraGo/blob/main/LICENSE"
+__author__ = "TomNoldin"
 
 
 @pytest.fixture
 def fake_etrago():
-    """Minimal stand-in for Etrago: only the args the clustering reads."""
+    """Minimal stand-in for Etrago: only the args the clustering
+    reads."""
     return SimpleNamespace(
         args={
             "network_clustering": {
@@ -73,7 +98,8 @@ def network(buses, lines):
 
 @pytest.fixture
 def zones():
-    """Two zone polygons in EPSG:4326, same columns as the shapefiles."""
+    """Two zone polygons in EPSG:4326, same columns as the
+    shapefiles."""
     return gpd.GeoDataFrame(
         {"id": [1, 2]},
         geometry=[box(8.5, 53.5, 9.95, 55.0), box(9.95, 53.5, 11.5, 55.0)],

@@ -1,10 +1,35 @@
-"""Tasks 4 to 6: island threshold, partition clustering with islands,
-attaching islands to the cluster they are wired to."""
+# -*- coding: utf-8 -*-
+# Copyright 2026 Europa-Universität Flensburg
+#
+# This program is free software; you can redistribute it and/or
+# modify it under the terms of the GNU Affero General Public License as
+# published by the Free Software Foundation; either version 3 of the
+# License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public
+# License along with this program.  If not, see
+# <http://www.gnu.org/licenses/>.
+
+# File description
+"""
+Tasks 4 to 6: island threshold, partition clustering with islands,
+attaching islands to the cluster they are wired to.
+"""
 
 import pandas as pd
 import pytest
 
 from .synthetic_grid import ZONE_OF
+
+__copyright__ = "Europa-Universität Flensburg"
+__license__ = "GNU Affero General Public License Version 3 (AGPL-3.0)"
+__url__ = "https://github.com/openego/eTraGo/blob/main/LICENSE"
+__author__ = "TomNoldin"
 
 
 def zone_buses(buses, zone):
@@ -18,7 +43,8 @@ ISLAND = pd.Index(["i0", "i1"])
 def test_small_component_becomes_island(weight):
     from etrago.cluster.spatial import _split_islands
 
-    # Zone 1 weighs 62, two clusters: mean 31, threshold 0.5 * 31 = 15.5.
+    # Zone 1 weighs 62, two clusters: mean 31, threshold
+    # 0.5 * 31 = 15.5.
     kept, islands = _split_islands([MAIN_1, ISLAND], weight, 2, 0.5)
     assert [list(c) for c in kept] == [list(MAIN_1)]
     assert [list(c) for c in islands] == [list(ISLAND)]
@@ -171,10 +197,10 @@ def test_attach_keeps_existing_assignment(assigned, buses, lines):
 
 
 def test_islands_wired_only_among_themselves(assigned, buses, lines):
-    """No round attaches k0 or k1 by line: k0 (first in the list) goes to
-    the nearest medoid of zone 2, b5 -> cluster 2. k1 then follows its
-    line to k0 in the next round, although its own nearest medoid is b0
-    (cluster 1)."""
+    """No round attaches k0 or k1 by line: k0 (first in the list) goes
+    to the nearest medoid of zone 2, b5 -> cluster 2. k1 then follows
+    its line to k0 in the next round, although its own nearest medoid
+    is b0 (cluster 1)."""
     from etrago.cluster.spatial import _attach_islands
 
     busmap, medoids = assigned
@@ -245,8 +271,8 @@ def test_island_follows_dc_capacity(assigned, buses, lines):
 
 
 def test_kept_components_fit_the_budget():
-    """The threshold 0.5 * 99 / 2 = 24.75 keeps all three components, but
-    only two fit a budget of 2: the lightest becomes an island."""
+    """The threshold 0.5 * 99 / 2 = 24.75 keeps all three components,
+    but only two fit a budget of 2: the lightest becomes an island."""
     from etrago.cluster.spatial import _split_islands
 
     components = [pd.Index(["x"]), pd.Index(["y"]), pd.Index(["z"])]
