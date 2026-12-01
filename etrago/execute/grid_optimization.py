@@ -85,6 +85,11 @@ def grid_optimization(
     ):
         fix_market_conversion_investments(self)
 
+    if self.args["method"]["market_optimization"].get(
+        "fix_interzonal_capacity_in_grid", False
+    ):
+        fix_market_interzonal_capacity(self)
+
     fix_chp_generation(self)
 
     add_redispatch_generators(
@@ -552,6 +557,102 @@ def fix_market_conversion_investments(self):
         n,
         total / 1e3,
         unmatched,
+    )
+
+
+def fix_market_interzonal_capacity(self):
+    """Keep the German borders at their existing capacity in the grid model.
+
+    Applies to AC lines and DC links between a German and a foreign market
+    zone. The market model uses the existing capacity there
+    (``fix_interzonal_capacity_in_market``), the grid model could expand it.
+    Not affected: lines inside Germany (also between German zones), inside
+    one market zone (e.g. DE-LU) and between two foreign zones.
+
+    Minimum and maximum are set to the existing capacity and the components
+    stay extendable. The total per zone pair and type must be the market
+    capacity, otherwise a ``RuntimeError`` is raised.
+    """
+    # imported here to avoid a circular import
+    from etrago.execute.market_optimization import _german_zones
+
+    if not hasattr(self, "market_busmap"):
+        raise RuntimeError(
+            "fix_interzonal_capacity_in_grid needs the market busmap."
+        )
+    german = _german_zones(self, self.market_busmap)
+
+    # Market links between AC zones: AC lines became "transshipment_" links,
+    # both types have the carrier "DC". bus0/bus1 may be swapped.
+    market = self.market_model.links
+    market = market[market.carrier == "DC"]
+    market_key = pd.Series(
+        [
+            (
+                tuple(sorted((str(b0), str(b1)))),
+                "AC" if str(name).startswith("transshipment_") else "DC",
+            )
+            for name, b0, b1 in zip(market.index, market.bus0, market.bus1)
+        ],
+        index=market.index,
+        dtype=object,
+    )
+    market_cap = {
+        key: float(market.loc[idx, "p_nom"].sum())
+        for key, idx in market_key.groupby(market_key).groups.items()
+    }
+
+    count = {"AC": 0, "DC": 0}
+    total = {"AC": 0.0, "DC": 0.0}
+    for kind, df, carrier, nom in (
+        ("AC", self.network.lines, "AC", "s_nom"),
+        ("DC", self.network.links, "DC", "p_nom"),
+    ):
+        sel = df[df.carrier == carrier]
+        zones = pd.DataFrame(
+            {
+                "z0": _market_bus(self, sel.bus0),
+                "z1": _market_bus(self, sel.bus1),
+            }
+        )
+        if zones.isna().any().any():
+            raise RuntimeError(
+                f"{kind} components without market zone: "
+                f"{zones.index[zones.isna().any(axis=1)].tolist()}"
+            )
+        border = zones[zones.z0.isin(german) != zones.z1.isin(german)]
+        pairs = pd.Series(
+            [tuple(sorted(z)) for z in zip(border.z0, border.z1)],
+            index=border.index,
+            dtype=object,
+        )
+        for pair, idx in pairs.groupby(pairs).groups.items():
+            existing = df.loc[idx, nom].astype(float)
+            if (pair, kind) not in market_cap:
+                raise RuntimeError(
+                    f"No {kind} market link for the German border {pair} "
+                    f"(grid components {list(idx)})."
+                )
+            target = market_cap[(pair, kind)]
+            if abs(target - existing.sum()) > max(1.0, 1e-3 * existing.sum()):
+                raise RuntimeError(
+                    f"German border {pair} ({kind}): the market capacity "
+                    f"({target:.1f} MW) is not the existing capacity "
+                    f"({existing.sum():.1f} MW). Set "
+                    "fix_interzonal_capacity_in_market to 'german' or 'all'."
+                )
+            df.loc[idx, f"{nom}_min"] = existing
+            df.loc[idx, f"{nom}_max"] = existing
+            count[kind] += len(idx)
+            total[kind] += existing.sum()
+
+    logger.info(
+        "German borders fixed to the market capacity in the grid model: "
+        "%s AC lines (%.2f GW), %s DC links (%.2f GW).",
+        count["AC"],
+        total["AC"] / 1e3,
+        count["DC"],
+        total["DC"] / 1e3,
     )
 
 

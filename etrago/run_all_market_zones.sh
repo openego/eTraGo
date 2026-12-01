@@ -78,6 +78,15 @@ CAPACITY_FACTOR="0.7"
 # between two foreign zones may still be expanded), "internal" or "false"
 FIX_INTERZONAL="${FIX_INTERZONAL:-german}"
 
+# German borders (AC and DC) keep their existing capacity in the grid
+# optimisation as well ("true"/"false"; run names get the tag "gridfix")
+FIX_GRID_INTERZONAL="${FIX_GRID_INTERZONAL:-false}"
+case "${FIX_GRID_INTERZONAL,,}" in
+    true) FIX_GRID_INTERZONAL="true"; GRIDFIX_TAG="_gridfix" ;;
+    false) FIX_GRID_INTERZONAL="false"; GRIDFIX_TAG="" ;;
+    *) echo "ERROR: FIX_GRID_INTERZONAL must be true or false, found '$FIX_GRID_INTERZONAL'."; exit 1 ;;
+esac
+
 # H2_to_power, H2_to_CH4 and CH4_to_H2 keep the market investment in the
 # grid optimisation ("false" = the grid stage decides them again)
 FIX_H2_CONVERSION="${FIX_H2_CONVERSION:-true}"
@@ -136,7 +145,7 @@ for ZONE in "${ZONES[@]}"; do
     echo "Starting run for ${ZONE}"
     echo "=========================================="
 
-    RUN_NAME="${ZONE}_ac${AC_CLUSTERS}_focus${FOCUS_CLUSTERS}_s${SNAPSHOTS}${ZONE_TAG}_$(date +%Y%m%d_%H%M%S)"
+    RUN_NAME="${ZONE}_ac${AC_CLUSTERS}_focus${FOCUS_CLUSTERS}_s${SNAPSHOTS}${ZONE_TAG}${GRIDFIX_TAG}_$(date +%Y%m%d_%H%M%S)"
     RUN_DIR="results_${RUN_NAME}"
 
     if [ -e "$RUN_DIR" ]; then
@@ -158,6 +167,7 @@ for ZONE in "${ZONES[@]}"; do
     LINE_LIMITS_SCOPE="$LINE_LIMITS_SCOPE" \
     CAPACITY_FACTOR="$CAPACITY_FACTOR" \
     FIX_INTERZONAL="$FIX_INTERZONAL" \
+    FIX_GRID_INTERZONAL="$FIX_GRID_INTERZONAL" \
     FIX_H2_CONVERSION="$FIX_H2_CONVERSION" \
     OPT_ELY_LOCATION="$OPT_ELY_LOCATION" \
     ELY_LOCATION_GROUP="$ELY_LOCATION_GROUP" \
@@ -231,6 +241,11 @@ fix_interzonal = os.environ["FIX_INTERZONAL"].strip().lower()
 if fix_interzonal not in ("all", "german", "internal", "false"):
     raise SystemExit(f"ERROR: FIX_INTERZONAL must be all, german, internal or false, found {fix_interzonal!r}.")
 market["fix_interzonal_capacity_in_market"] = False if fix_interzonal == "false" else fix_interzonal
+
+fix_grid_interzonal = os.environ["FIX_GRID_INTERZONAL"].strip().lower()
+if fix_grid_interzonal not in ("true", "false"):
+    raise SystemExit(f"ERROR: FIX_GRID_INTERZONAL must be true or false, found {fix_grid_interzonal!r}.")
+market["fix_interzonal_capacity_in_grid"] = fix_grid_interzonal == "true"
 
 fix_conversion = os.environ["FIX_H2_CONVERSION"].strip().lower()
 if fix_conversion not in ("true", "false"):
@@ -380,6 +395,7 @@ print("  interzonal_line_limits:", market["interzonal_line_limits"])
 print("  interzonal_line_limits_scope:", market["interzonal_line_limits_scope"])
 print("  interzonal_capacity_factor:", market["interzonal_capacity_factor"])
 print("  fix_interzonal_capacity_in_market:", market["fix_interzonal_capacity_in_market"])
+print("  fix_interzonal_capacity_in_grid:", market["fix_interzonal_capacity_in_grid"])
 print("  fix_h2_conversion_investments_in_grid:", market["fix_h2_conversion_investments_in_grid"])
 print("  optimize_electrolyzer_location_in_grid:", market["optimize_electrolyzer_location_in_grid"])
 print("  electrolyzer_location_group:", market["electrolyzer_location_group"])

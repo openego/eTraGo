@@ -74,6 +74,10 @@ args = {
             # Gas/H2 conversion links (H2_to_power, H2_to_CH4, CH4_to_H2)
             # keep the market investment in the grid optimisation as well
             "fix_h2_conversion_investments_in_grid": True,
+            # German borders (AC lines and DC links between a German and a
+            # foreign market zone) keep their existing capacity in the grid
+            # optimisation, as in the market
+            "fix_interzonal_capacity_in_grid": False,
             # Limit of electrolysers/fuel cells at H2_grid buses: "data"
             # (1 MW in eGon2035) or "egon_dev" (120 MW at HV/MV, 5000 MW at
             # EHV substations, rule of the current eGon-data code)
@@ -290,6 +294,11 @@ def run_etrago(args, json_path):
                 },
                 "redispatch": True,
             }
+
+            With "fix_interzonal_capacity_in_grid": True the German borders
+            keep their existing capacity in the grid optimization (needs
+            "fix_interzonal_capacity_in_market": "german" or "all").
+            Default: False.
 
         * "distribution_grids" : str
             If you want to consider simplyfied distribution grids within the
