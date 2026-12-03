@@ -124,3 +124,13 @@ def test_log_difference_passes_source(zones, monkeypatch):
         SimpleNamespace(buses=nodes), cluster_zones, "TEST", source="Basic"
     )
     assert calls == [("TEST", "Basic")]
+
+
+def test_island_min_share_default():
+    from etrago.cluster.electrical import (
+        ISLAND_MIN_SHARE,
+        _island_rule_share,
+    )
+
+    assert ISLAND_MIN_SHARE == 0.25
+    assert _island_rule_share({"island_rule_in_focus": True}, True) == 0.25

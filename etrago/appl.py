@@ -190,7 +190,7 @@ args = {
             "zone_aware_configs": ["DE2", "DE3", "DE4", "DE5"],  # for overlay
             # islands below this share of the mean cluster weight are
             # attached to a neighbouring cluster
-            "island_min_share": 0.5,
+            "island_min_share": 0.25,
             # island rule in exact focus clustering without zones
             "island_rule_in_focus": False,
         },

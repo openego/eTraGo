@@ -47,7 +47,7 @@ def test_island_rule_needs_exact_focus():
 def test_island_rule_share_from_settings():
     from etrago.cluster.electrical import _island_rule_share
 
-    assert _island_rule_share({"island_rule_in_focus": True}, True) == 0.5
+    assert _island_rule_share({"island_rule_in_focus": True}, True) == 0.25
     settings = {"island_rule_in_focus": True, "island_min_share": 0.2}
     assert _island_rule_share(settings, True) == 0.2
 

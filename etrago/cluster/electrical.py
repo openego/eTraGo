@@ -63,6 +63,7 @@ if "READTHEDOCS" not in os.environ:
     )
     from etrago.tools.market_zones import (
         assign_zone_partitions,
+        market_zone_source,
         real_border_capacity,
     )
     from etrago.tools.utilities import set_control_strategies
@@ -1161,6 +1162,11 @@ def weighting_for_scenario(network, save=None):
     return weight_normed
 
 
+# Default of island_min_share for zone-aware clustering and the island
+# rule in exact focus clustering.
+ISLAND_MIN_SHARE = 0.25
+
+
 def _island_rule_share(settings, exact_focus_active):
     """Return island_min_share for exact_focus_kmedoids_clustering().
 
@@ -1177,8 +1183,8 @@ def _island_rule_share(settings, exact_focus_active):
     Returns
     -------
     float or None
-        island_min_share (default 0.5) if island_rule_in_focus is set,
-        otherwise None.
+        island_min_share (default ISLAND_MIN_SHARE) if
+        island_rule_in_focus is set, otherwise None.
     """
     if not settings.get("island_rule_in_focus", False):
         return None
@@ -1187,7 +1193,7 @@ def _island_rule_share(settings, exact_focus_active):
             "island_rule_in_focus requires exact focus clustering "
             "(focus_region and an integer n_clusters_focus)."
         )
-    return settings.get("island_min_share", 0.5)
+    return settings.get("island_min_share", ISLAND_MIN_SHARE)
 
 
 def _zone_aware_busmap(self, elec_network, weight, n_clusters):
@@ -1263,7 +1269,10 @@ def _zone_aware_busmap(self, elec_network, weight, n_clusters):
                 configs,
             )
 
-    zone_table = assign_zone_partitions(elec_network.buses, configs)
+    zone_table = assign_zone_partitions(
+        elec_network.buses, configs, source=market_zone_source(self.args)
+    )
+    island_min_share = settings.get("island_min_share", ISLAND_MIN_SHARE)
 
     focus_ids = None
     if focus_region:
@@ -1277,7 +1286,7 @@ def _zone_aware_busmap(self, elec_network, weight, n_clusters):
         "island_min_share %s).",
         zone_aware,
         configs,
-        settings.get("island_min_share", 0.5),
+        island_min_share,
     )
 
     busmap, medoid_idx, bus_info = zone_aware_kmedoids_clustering(
@@ -1288,7 +1297,7 @@ def _zone_aware_busmap(self, elec_network, weight, n_clusters):
         zone_table,
         focus_ids=focus_ids,
         n_clusters_focus=n_clusters_focus,
-        island_min_share=settings.get("island_min_share", 0.5),
+        island_min_share=island_min_share,
         connection_component="lines",
     )
 
