@@ -1919,6 +1919,34 @@ def cluster_zones_from_members(busmap, zone_table, weight):
     return result
 
 
+def check_zones_have_clusters(cluster_zones, zone_table):
+    """Raise if a market zone got no cluster.
+
+    A zone without a cluster is lost in the market model; this happens
+    if all its buses became islands attached to other zones.
+
+    Parameters
+    ----------
+    cluster_zones : pandas.DataFrame
+        Zone per cluster and configuration.
+    zone_table : pandas.DataFrame
+        Zone per bus and configuration.
+
+    Returns
+    -------
+    None
+    """
+    for config in zone_table.columns:
+        missing = set(zone_table[config].unique()) - set(
+            cluster_zones[config].unique()
+        )
+        if missing:
+            raise ValueError(
+                f"Zones {sorted(missing)} of {config} got no cluster in "
+                "zone-aware clustering; lower island_min_share."
+            )
+
+
 def split_focus_buses_from_clustering(
     etrago,
     selected_network,

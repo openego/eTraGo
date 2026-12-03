@@ -110,3 +110,22 @@ def test_island_rule_leaving_too_few_buses_fails_clearly():
             "TEST",
             island_min_share=0.25,
         )
+
+
+def test_zone_without_cluster_fails():
+    from etrago.cluster.spatial import check_zones_have_clusters
+
+    zone_table = pd.DataFrame(
+        {"DE2": [1, 1, 2], "DE3": [1, 2, 3]}, index=["a", "b", "c"]
+    )
+    cluster_zones = pd.DataFrame({"DE2": [1, 2], "DE3": [1, 2]})
+    with pytest.raises(ValueError, match=r"\[3\] of DE3"):
+        check_zones_have_clusters(cluster_zones, zone_table)
+
+
+def test_every_zone_with_cluster_passes():
+    from etrago.cluster.spatial import check_zones_have_clusters
+
+    zone_table = pd.DataFrame({"DE2": [1, 1, 2]}, index=["a", "b", "c"])
+    cluster_zones = pd.DataFrame({"DE2": [1, 2, 2]})
+    assert check_zones_have_clusters(cluster_zones, zone_table) is None

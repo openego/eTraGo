@@ -44,6 +44,7 @@ if "READTHEDOCS" not in os.environ:
         _with_dc_capacity,
         buses_inside_focus_region,
         busmap_ehv_clustering,
+        check_zones_have_clusters,
         clean_network_after_focus_clustering,
         cluster_zones_from_members,
         drop_nan_values,
@@ -1302,6 +1303,7 @@ def _zone_aware_busmap(self, elec_network, weight, n_clusters):
     )
 
     cluster_zones = cluster_zones_from_members(busmap, zone_table, weight)
+    check_zones_have_clusters(cluster_zones, zone_table)
     self.cluster_market_zones = cluster_zones
     # Border capacity of the original grid, for
     # interzonal_capacity_compensation in the market stage.
