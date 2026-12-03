@@ -301,6 +301,27 @@ def create_market_zone_busmap(net, market_zones, source="Reconstructed"):
     return busmap, medoid_idx
 
 
+def market_zone_source(args):
+    """Return the configured source of the market-zone files.
+
+    Same lookup and default as in build_market_model(), so that
+    zone-aware clustering and the market stage use the same zones.
+
+    Parameters
+    ----------
+    args : dict
+        eTraGo settings.
+
+    Returns
+    -------
+    str
+        market_zone_shapes, "Basic" if not set.
+    """
+    return args["method"]["market_optimization"].get(
+        "market_zone_shapes", "Basic"
+    )
+
+
 def create_market_zone_busmap_from_clusters(
     net, cluster_zones, config, zones=None
 ):
