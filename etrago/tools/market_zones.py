@@ -323,7 +323,7 @@ def market_zone_source(args):
 
 
 def create_market_zone_busmap_from_clusters(
-    net, cluster_zones, config, zones=None
+    net, cluster_zones, config, zones=None, source="Reconstructed"
 ):
     """Create the market-zone busmap from the zones of the clusters.
 
@@ -344,7 +344,9 @@ def create_market_zone_busmap_from_clusters(
         Zone configuration, e.g. "DE5".
     zones : geopandas.GeoDataFrame, optional
         Zone polygons; by default loaded via
-        load_market_zones_from_zenodo(config).
+        load_market_zones_from_zenodo(config, source=source).
+    source : str, optional
+        Source of the zone files, see load_market_zones_from_zenodo().
 
     Returns
     -------
@@ -367,7 +369,7 @@ def create_market_zone_busmap_from_clusters(
     foreign = net.buses[~german]
     if not foreign.empty:
         if zones is None:
-            zones = load_market_zones_from_zenodo(config)
+            zones = load_market_zones_from_zenodo(config, source=source)
         geo_foreign = assign_market_zones_to_bus_dataframe(foreign, zones)
         foreign_ids = geo_foreign["id"]
         foreign_ids = foreign_ids[~foreign_ids.index.duplicated()]

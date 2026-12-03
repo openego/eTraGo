@@ -39,6 +39,7 @@ if "READTHEDOCS" not in os.environ:
     from etrago.tools.market_zones import (
         create_market_zone_busmap,
         create_market_zone_busmap_from_clusters,
+        market_zone_source,
     )
 
     logger = logging.getLogger(__name__)
@@ -214,7 +215,9 @@ def _missing_cluster_zones_reason(cluster_zones, config):
     )
 
 
-def _log_zone_assignment_difference(net, cluster_zones, config):
+def _log_zone_assignment_difference(
+    net, cluster_zones, config, source="Reconstructed"
+):
     """Log German nodes whose zone differs from point-in-polygon.
 
     Compares the zones from the zone-aware clustering with the
@@ -228,12 +231,16 @@ def _log_zone_assignment_difference(net, cluster_zones, config):
         Zone per cluster and configuration.
     config : str
         Zone configuration, e.g. "DE5".
+    source : str, optional
+        Source of the zone files, see load_market_zones_from_zenodo().
 
     Returns
     -------
     None
     """
-    zones = market_zone_tools.load_market_zones_from_zenodo(config)
+    zones = market_zone_tools.load_market_zones_from_zenodo(
+        config, source=source
+    )
     point_in_polygon = market_zone_tools.assign_market_zones_to_bus_dataframe(
         net.buses, zones
     )["marketzone"]
@@ -313,12 +320,16 @@ def build_market_model(self, unit_commitment=False):
 
         if cluster_zones is not None and market_zones in cluster_zones:
             # Zone-aware clustering: take the zone of each cluster node.
+            source = market_zone_source(self.args)
             busmap, medoid_idx = create_market_zone_busmap_from_clusters(
                 net,
                 cluster_zones,
                 market_zones,
+                source=source,
             )
-            _log_zone_assignment_difference(net, cluster_zones, market_zones)
+            _log_zone_assignment_difference(
+                net, cluster_zones, market_zones, source=source
+            )
             uses_cluster_zones = True
         else:
             if self.args["network_clustering"]["electricity_grid"].get(
