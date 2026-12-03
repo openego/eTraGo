@@ -755,7 +755,7 @@ class UniformDisaggregation(Disaggregation):
 
                     assert (
                         pnb.loc[:, optimal_capacity]
-                        > pnb.loc[:, optimal_capacity.replace("opt", "min")]
+                        >= pnb.loc[:, optimal_capacity.replace("opt", "min")]
                     ).all(), (
                         "There are disaggregated, extendable components"
                         " where the optimized capacity is smaller then"
