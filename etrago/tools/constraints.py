@@ -6671,6 +6671,32 @@ def _biogas_sh_resource_linopy(
 
     block_hours = arg.get("budget_block_hours")
 
+    # Grid stage with onsite electricity fixed to the market dispatch: the
+    # grid stage samples every n-th hour with weight n, and bursty (flex)
+    # CHP dispatch then overstates the onsite use of a block, so a block
+    # budget can become infeasible. The fixed units are taken out of the
+    # constraint and their market-stage raw-biogas use is subtracted from
+    # one whole-period budget for the routes that stay free.
+    fixed_el_mwh = (
+        arg.get("onsite_fixed_el_mwh")
+        if arg.get("onsite_fixed_in_grid_stage")
+        else None
+    )
+    fixed_raw_mwh = 0.0
+    if fixed_el_mwh is not None:
+        groups = [
+            (generators, eta)
+            for generators, eta in groups
+            if generators is not electricity_generators
+        ]
+        fixed_raw_mwh = float(fixed_el_mwh) / eta_el
+        block_hours = None
+        print(
+            "  onsite electricity fixed:   "
+            f"{float(fixed_el_mwh):.1f} MWh el = {fixed_raw_mwh:.1f} MWh_Hs "
+            "raw biogas (market stage), one whole-period budget"
+        )
+
     market = self.args.get("method", {}).get("market_optimization", {}) or {}
     rolling = market.get("rolling_horizon", {}) or {}
     if block_hours is not None and market.get("active") and rolling:
@@ -6729,7 +6755,8 @@ def _biogas_sh_resource_linopy(
             network,
             expression,
             "==" if use_all else "<=",
-            annual_raw_biogas_mwh * block_hours_represented / 8760.0,
+            annual_raw_biogas_mwh * block_hours_represented / 8760.0
+            - fixed_raw_mwh,
             "Generator",
             f"biogas_sh_resource_regional_{block}",
         )

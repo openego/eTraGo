@@ -252,6 +252,17 @@ def fix_biogas_sh_onsite_generation(self):
     if isinstance(support, dict):
         support["onsite_fixed_in_grid_stage"] = True
 
+    # The raw-biogas budget then counts the fixed units with their hourly
+    # market-stage energy, not with the sampled grid-stage snapshots.
+    resource = (self.args.get("extra_functionality") or {}).get(
+        "biogas_sh_resource"
+    )
+    if isinstance(resource, dict):
+        weights = self.market_model.snapshot_weightings.generators
+        energy = self.market_model.generators_t.p[gens_fixed].sum(axis=1)
+        resource["onsite_fixed_in_grid_stage"] = True
+        resource["onsite_fixed_el_mwh"] = float((energy * weights).sum())
+
     logger.info(
         "Biogas.SH onsite electricity fixed to market dispatch "
         "(%d generators).",
