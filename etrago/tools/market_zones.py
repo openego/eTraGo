@@ -392,7 +392,9 @@ def create_market_zone_busmap_from_clusters(
     return busmap, medoid_idx
 
 
-def assign_zone_partitions(buses, configs, zones_by_config=None):
+def assign_zone_partitions(
+    buses, configs, zones_by_config=None, source="Reconstructed"
+):
     """Return the market-zone id of every German bus per configuration.
 
     A bus inside overlapping parts of one zone keeps that zone; a bus
@@ -406,9 +408,11 @@ def assign_zone_partitions(buses, configs, zones_by_config=None):
         Zone configurations, e.g. ["DE2", "DE5"].
     zones_by_config : dict, optional
         Zone polygons per configuration. By default they are loaded
-        via load_market_zones_from_zenodo(config), looked up at call
-        time so that a redirect of that function (e.g. to reconstructed
-        shapefiles) applies.
+        via load_market_zones_from_zenodo(config, source=source),
+        looked up at call time so that a redirect of that function
+        applies.
+    source : str, optional
+        Source of the zone files, see load_market_zones_from_zenodo().
 
     Returns
     -------
@@ -423,7 +427,7 @@ def assign_zone_partitions(buses, configs, zones_by_config=None):
         if zones_by_config is not None:
             zones = zones_by_config[config]
         else:
-            zones = load_market_zones_from_zenodo(config)
+            zones = load_market_zones_from_zenodo(config, source=source)
 
         geo_buses = assign_market_zones_to_bus_dataframe(german, zones)
         zone_ids = geo_buses["id"].astype(int)

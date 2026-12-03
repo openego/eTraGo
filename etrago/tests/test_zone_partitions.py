@@ -53,7 +53,7 @@ def test_zones_are_loaded_through_the_module(buses, zones, monkeypatch):
 
     calls = []
 
-    def fake_loader(config):
+    def fake_loader(config, source="Reconstructed"):
         calls.append(config)
         return zones
 
