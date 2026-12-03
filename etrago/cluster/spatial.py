@@ -1221,10 +1221,41 @@ def _cluster_partition_kmedoids(
 ):
     """Cluster one region with an exact cluster budget.
 
-    With island_min_share, components below the island threshold of
-    _split_islands() get no cluster budget. They are left out of the
-    busmap and returned as a third element (busmap, medoid_idx,
-    islands).
+    The region is split into connected components, each clustered
+    with kmedoids_dijkstra_clustering(). With island_min_share,
+    components below the island threshold of _split_islands() get no
+    cluster budget. They are left out of the busmap and returned as a
+    third element.
+
+    Parameters
+    ----------
+    etrago : Etrago
+        eTraGo object, passed on to kmedoids_dijkstra_clustering().
+    buses : pandas.DataFrame
+        Buses of the region.
+    connections : pandas.DataFrame
+        Lines with bus0 and bus1; only lines inside the region are
+        used.
+    weight : pandas.Series
+        Weight per bus.
+    n_clusters : int
+        Exact number of clusters for the region.
+    label_offset : int
+        First cluster label; labels are numbered consecutively.
+    partition_name : str
+        Name of the region in error messages.
+    island_min_share : float, optional
+        Island threshold, see _split_islands(). None keeps every
+        component.
+
+    Returns
+    -------
+    busmap : pandas.Series
+        Cluster label per bus, without island buses.
+    medoid_idx : pandas.Series
+        Medoid bus per cluster label.
+    islands : list of pandas.Index
+        Buses of each island; returned only with island_min_share.
     """
     if buses.empty:
         raise ValueError(
