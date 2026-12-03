@@ -1297,6 +1297,13 @@ def _cluster_partition_kmedoids(
         components, islands = _split_islands(
             components, weight, n_clusters, island_min_share
         )
+        n_kept = sum(len(component) for component in components)
+        if n_kept < int(n_clusters):
+            raise ValueError(
+                f"The {partition_name} partition keeps {n_kept} buses "
+                f"after the island rule, fewer than its {n_clusters} "
+                "clusters; lower island_min_share or the cluster budget."
+            )
 
     allocation = _allocate_component_clusters(
         components,

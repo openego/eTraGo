@@ -88,3 +88,25 @@ def test_log_difference_uses_given_zones(
     _log_zone_assignment_difference(
         node_in_overlap, cluster_zones, "TEST", zones=overlapping_zone
     )
+
+
+def test_island_rule_leaving_too_few_buses_fails_clearly():
+    from etrago.cluster.spatial import _cluster_partition_kmedoids
+
+    buses = pd.DataFrame(
+        {"x": [9.0, 9.1, 10.0], "y": [54.0, 54.0, 55.0]},
+        index=pd.Index(["a", "b", "c"]),
+    )
+    connections = pd.DataFrame({"bus0": ["a"], "bus1": ["b"]})
+    weight = pd.Series({"a": 100, "b": 100, "c": 1})
+    with pytest.raises(ValueError, match="after the island rule"):
+        _cluster_partition_kmedoids(
+            None,
+            buses,
+            connections,
+            weight,
+            3,
+            0,
+            "TEST",
+            island_min_share=0.25,
+        )
