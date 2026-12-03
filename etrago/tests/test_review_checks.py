@@ -22,6 +22,7 @@ for the zone log of the market stage.
 """
 
 from types import SimpleNamespace
+import inspect
 import logging
 
 from shapely.geometry import box
@@ -129,3 +130,33 @@ def test_every_zone_with_cluster_passes():
     zone_table = pd.DataFrame({"DE2": [1, 1, 2]}, index=["a", "b", "c"])
     cluster_zones = pd.DataFrame({"DE2": [1, 2, 2]})
     assert check_zones_have_clusters(cluster_zones, zone_table) is None
+
+
+@pytest.mark.parametrize("value", [None, -0.1, "0.25", True])
+def test_invalid_island_min_share_is_rejected(value):
+    from etrago.cluster.electrical import _island_min_share
+
+    with pytest.raises(ValueError, match="island_min_share"):
+        _island_min_share({"island_min_share": value})
+
+
+def test_island_min_share_from_settings():
+    from etrago.cluster.electrical import ISLAND_MIN_SHARE, _island_min_share
+
+    assert _island_min_share({}) == ISLAND_MIN_SHARE
+    assert _island_min_share({"island_min_share": 0}) == 0
+
+
+def test_one_default_for_island_min_share():
+    from etrago.cluster.electrical import ISLAND_MIN_SHARE
+    from etrago.cluster.spatial import (
+        ISLAND_MIN_SHARE as SPATIAL_DEFAULT,
+        zone_aware_kmedoids_clustering,
+    )
+
+    default = (
+        inspect.signature(zone_aware_kmedoids_clustering)
+        .parameters["island_min_share"]
+        .default
+    )
+    assert ISLAND_MIN_SHARE == SPATIAL_DEFAULT == default == 0.25

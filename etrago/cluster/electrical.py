@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 if "READTHEDOCS" not in os.environ:
 
     from etrago.cluster.spatial import (
+        ISLAND_MIN_SHARE,
         _with_dc_capacity,
         buses_inside_focus_region,
         busmap_ehv_clustering,
@@ -1163,9 +1164,29 @@ def weighting_for_scenario(network, save=None):
     return weight_normed
 
 
-# Default of island_min_share for zone-aware clustering and the island
-# rule in exact focus clustering.
-ISLAND_MIN_SHARE = 0.25
+def _island_min_share(settings):
+    """Return island_min_share from the settings, checked.
+
+    Parameters
+    ----------
+    settings : dict
+        Settings of network_clustering["electricity_grid"].
+
+    Returns
+    -------
+    float
+        island_min_share, ISLAND_MIN_SHARE if not set.
+    """
+    value = settings.get("island_min_share", ISLAND_MIN_SHARE)
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or value < 0
+    ):
+        raise ValueError(
+            f"island_min_share must be a number >= 0, found {value!r}."
+        )
+    return value
 
 
 def _island_rule_share(settings, exact_focus_active):
@@ -1194,7 +1215,7 @@ def _island_rule_share(settings, exact_focus_active):
             "island_rule_in_focus requires exact focus clustering "
             "(focus_region and an integer n_clusters_focus)."
         )
-    return settings.get("island_min_share", ISLAND_MIN_SHARE)
+    return _island_min_share(settings)
 
 
 def _zone_aware_busmap(self, elec_network, weight, n_clusters):
@@ -1273,7 +1294,7 @@ def _zone_aware_busmap(self, elec_network, weight, n_clusters):
     zone_table = assign_zone_partitions(
         elec_network.buses, configs, source=market_zone_source(self.args)
     )
-    island_min_share = settings.get("island_min_share", ISLAND_MIN_SHARE)
+    island_min_share = _island_min_share(settings)
 
     focus_ids = None
     if focus_region:

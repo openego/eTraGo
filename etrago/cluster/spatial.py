@@ -976,6 +976,11 @@ def _allocate_component_clusters(components, weight, n_clusters):
     return allocation
 
 
+# Default of island_min_share for zone-aware clustering and the island
+# rule in exact focus clustering.
+ISLAND_MIN_SHARE = 0.25
+
+
 def _split_islands(components, weight, n_clusters, island_min_share):
     """Split components into kept components and islands.
 
@@ -1738,7 +1743,7 @@ def zone_aware_kmedoids_clustering(
     zone_table,
     focus_ids=None,
     n_clusters_focus=None,
-    island_min_share=0.5,
+    island_min_share=ISLAND_MIN_SHARE,
     connection_component="lines",
     label_offset=None,
 ):
@@ -1761,7 +1766,7 @@ def zone_aware_kmedoids_clustering(
         and the rest are clustered with separate budgets.
     n_clusters_focus : int, optional
         Number of clusters inside the focus region.
-    island_min_share : float, default 0.5
+    island_min_share : float, default ISLAND_MIN_SHARE
         Share of the mean cluster weight below which a component or a
         partition is an island.
     connection_component : str, default "lines"
