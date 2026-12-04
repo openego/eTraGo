@@ -59,7 +59,7 @@ setup(
         "pypsa == 0.26.2",
         "rtree",
         "saio",
-        "scikit-learn",
+        "scikit-learn < 1.3",
         "setuptools >= 54.2.0",
         "shapely",
         "sqlalchemy < 1.4",
