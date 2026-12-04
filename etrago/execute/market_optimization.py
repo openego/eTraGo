@@ -604,6 +604,13 @@ def set_interzonal_transfer_limits(self, net, busmap, line_names):
     between two German market zones (``interzonal_capacity_factor``) as a
     simple NTC-like reduction for loop flows.
 
+    ``border_capacity_factor`` (False or a dict {country: factor}) does the
+    same for the AC links between a German and a foreign zone: the market
+    link sums all border lines to a neighbour, while in the grid model the
+    flow splits by impedance and the first line is full long before the sum
+    is reached. Countries missing from the dict keep factor 1. DC links are
+    not affected (controllable flow).
+
     ``interzonal_line_limits_scope`` selects the links that get the line
     limits: "all", "german" (links with at least one German zone) or
     "internal" (links between two German zones). The other links keep their
@@ -620,7 +627,19 @@ def set_interzonal_transfer_limits(self, net, busmap, line_names):
             f"'internal', found {scope!r}"
         )
     factor = float(settings.get("interzonal_capacity_factor", 1.0))
-    if not use_lines and factor == 1.0:
+    border_factor = settings.get("border_capacity_factor", False) or {}
+    if not isinstance(border_factor, dict):
+        raise ValueError(
+            "border_capacity_factor must be False or a dict "
+            f"{{country: factor}}, found {border_factor!r}"
+        )
+    for country, value in border_factor.items():
+        if not 0.0 < float(value) <= 1.0:
+            raise ValueError(
+                f"border_capacity_factor for {country} must be in (0, 1], "
+                f"found {value!r}"
+            )
+    if not use_lines and factor == 1.0 and not border_factor:
         return
 
     names = pd.Index(line_names).astype(str)  # already "transshipment_<id>"
@@ -660,6 +679,26 @@ def set_interzonal_transfer_limits(self, net, busmap, line_names):
             "Interzonal capacity factor %.2f applied to %s German links",
             factor,
             len(internal),
+        )
+
+    if border_factor:
+        country = net.buses.country.astype(str)
+        applied = {}
+        for name in links.index[n_german == 1]:
+            a, b = str(links.at[name, "bus0"]), str(links.at[name, "bus1"])
+            neighbour = country.get(b if a in german else a)
+            if neighbour in border_factor:
+                p_max_pu[name] *= float(border_factor[neighbour])
+                applied.setdefault(neighbour, []).append(name)
+        missing = sorted(set(border_factor) - set(applied))
+        logger.info(
+            "Border capacity factors applied to %s German border links: %s%s",
+            sum(len(v) for v in applied.values()),
+            ", ".join(
+                f"{c} {float(border_factor[c]):.2f} ({len(v)})"
+                for c, v in sorted(applied.items())
+            ),
+            f"; no border link found for {missing}" if missing else "",
         )
 
     p_max_pu = p_max_pu.clip(lower=0.0).fillna(1.0)

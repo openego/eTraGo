@@ -23,6 +23,7 @@
             "scale_uc_to_snapshot_step": true,
             "fix_interzonal_capacity_in_market": true,
             "fix_interzonal_capacity_in_grid": false,
+            "border_capacity_factor": false,
             "fix_storage_investments_in_grid": true,
             "fix_h2_conversion_investments_in_grid": true,
             "seasonal_store_tolerance": 0.01

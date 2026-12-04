@@ -78,6 +78,9 @@ args = {
             # foreign market zone) keep their existing capacity in the grid
             # optimisation, as in the market
             "fix_interzonal_capacity_in_grid": False,
+            # Extra factor per neighbour country on the market links of the
+            # German borders (AC only), e.g. {"NL": 0.37}; False = off
+            "border_capacity_factor": False,
             # Limit of electrolysers/fuel cells at H2_grid buses: "data"
             # (1 MW in eGon2035) or "egon_dev" (120 MW at HV/MV, 5000 MW at
             # EHV substations, rule of the current eGon-data code)
@@ -299,6 +302,13 @@ def run_etrago(args, json_path):
             keep their existing capacity in the grid optimization (needs
             "fix_interzonal_capacity_in_market": "german" or "all").
             Default: False.
+
+            "border_capacity_factor" (False or {country: factor}) reduces
+            the transfer limit of the market links between a German and a
+            foreign zone (AC lines only) by a factor per neighbour country,
+            like interzonal_capacity_factor does between German zones. The
+            market link sums all border lines, while in the grid model the
+            first line is full long before that sum. Default: False.
 
         * "distribution_grids" : str
             If you want to consider simplyfied distribution grids within the

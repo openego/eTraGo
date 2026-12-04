@@ -87,6 +87,18 @@ case "${FIX_GRID_INTERZONAL,,}" in
     *) echo "ERROR: FIX_GRID_INTERZONAL must be true or false, found '$FIX_GRID_INTERZONAL'."; exit 1 ;;
 esac
 
+# Extra factor per neighbour on the market links of the German borders (AC):
+# the market link sums all border lines, the grid model's first line is full
+# long before. "true" = factors from the gridfix runs of 01./02.12.2026 (share
+# of the line sum used when the first border line was full, median, DE3);
+# "false" = off. Run names get the tag "bcf".
+BORDER_FACTOR="${BORDER_FACTOR:-false}"
+case "${BORDER_FACTOR,,}" in
+    true) BORDER_FACTOR="true"; BCF_TAG="_bcf" ;;
+    false) BORDER_FACTOR="false"; BCF_TAG="" ;;
+    *) echo "ERROR: BORDER_FACTOR must be true or false, found '$BORDER_FACTOR'."; exit 1 ;;
+esac
+
 # H2_to_power, H2_to_CH4 and CH4_to_H2 keep the market investment in the
 # grid optimisation ("false" = the grid stage decides them again)
 FIX_H2_CONVERSION="${FIX_H2_CONVERSION:-true}"
@@ -145,7 +157,7 @@ for ZONE in "${ZONES[@]}"; do
     echo "Starting run for ${ZONE}"
     echo "=========================================="
 
-    RUN_NAME="${ZONE}_ac${AC_CLUSTERS}_focus${FOCUS_CLUSTERS}_s${SNAPSHOTS}${ZONE_TAG}${GRIDFIX_TAG}_$(date +%Y%m%d_%H%M%S)"
+    RUN_NAME="${ZONE}_ac${AC_CLUSTERS}_focus${FOCUS_CLUSTERS}_s${SNAPSHOTS}${ZONE_TAG}${GRIDFIX_TAG}${BCF_TAG}_$(date +%Y%m%d_%H%M%S)"
     RUN_DIR="results_${RUN_NAME}"
 
     if [ -e "$RUN_DIR" ]; then
@@ -168,6 +180,7 @@ for ZONE in "${ZONES[@]}"; do
     CAPACITY_FACTOR="$CAPACITY_FACTOR" \
     FIX_INTERZONAL="$FIX_INTERZONAL" \
     FIX_GRID_INTERZONAL="$FIX_GRID_INTERZONAL" \
+    BORDER_FACTOR="$BORDER_FACTOR" \
     FIX_H2_CONVERSION="$FIX_H2_CONVERSION" \
     OPT_ELY_LOCATION="$OPT_ELY_LOCATION" \
     ELY_LOCATION_GROUP="$ELY_LOCATION_GROUP" \
@@ -246,6 +259,17 @@ fix_grid_interzonal = os.environ["FIX_GRID_INTERZONAL"].strip().lower()
 if fix_grid_interzonal not in ("true", "false"):
     raise SystemExit(f"ERROR: FIX_GRID_INTERZONAL must be true or false, found {fix_grid_interzonal!r}.")
 market["fix_interzonal_capacity_in_grid"] = fix_grid_interzonal == "true"
+
+border_factor = os.environ["BORDER_FACTOR"].strip().lower()
+if border_factor not in ("true", "false"):
+    raise SystemExit(f"ERROR: BORDER_FACTOR must be true or false, found {border_factor!r}.")
+# Share of the border line sum usable when the first border line was full
+# (gridfix runs 01./02.12.2026, DE3, median; status_quo almost the same).
+# CH (never congested) and BE (one line) keep factor 1.
+market["border_capacity_factor"] = (
+    {"NL": 0.37, "AT": 0.53, "FR": 0.67, "DK": 0.73, "CZ": 0.77, "PL": 0.83}
+    if border_factor == "true" else False
+)
 
 fix_conversion = os.environ["FIX_H2_CONVERSION"].strip().lower()
 if fix_conversion not in ("true", "false"):
@@ -396,6 +420,7 @@ print("  interzonal_line_limits_scope:", market["interzonal_line_limits_scope"])
 print("  interzonal_capacity_factor:", market["interzonal_capacity_factor"])
 print("  fix_interzonal_capacity_in_market:", market["fix_interzonal_capacity_in_market"])
 print("  fix_interzonal_capacity_in_grid:", market["fix_interzonal_capacity_in_grid"])
+print("  border_capacity_factor:", market["border_capacity_factor"])
 print("  fix_h2_conversion_investments_in_grid:", market["fix_h2_conversion_investments_in_grid"])
 print("  optimize_electrolyzer_location_in_grid:", market["optimize_electrolyzer_location_in_grid"])
 print("  electrolyzer_location_group:", market["electrolyzer_location_group"])
