@@ -1,0 +1,16 @@
+# Rerun of run 8 alone: its grid-stage barrier hit numerical trouble in all
+# three attempts. Start it with concurrent LP (barrier and simplex in parallel):
+#
+#   ETRAGO_GRID_SOLVER_OPTIONS='{"Method": 3}' python run_scenario_matrix.py --runs grid_rerun_run8.yaml
+
+runs:
+  - label: "run 8"
+    support_case: "followon_eeg_flex"
+    fossil_gas_price_case: "high_2035"
+    biomethane_price_case: "project_92_9"
+    co2_sale_case: "medium_60"
+    heat_pump_case: "two"
+    swfl_unit_case: "plan_2035"
+    biomethane_use_case: "off"
+    biogas_route_case: "hybrid_raw_swfl_transport"
+    offtake_case: "none"

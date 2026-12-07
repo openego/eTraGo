@@ -22,6 +22,7 @@
 execute.py defines optimization and simulation methods for the etrago object.
 """
 
+import json
 import os
 
 if "READTHEDOCS" not in os.environ:
@@ -156,6 +157,12 @@ def run_lopf(etrago, extra_functionality, method):
             **etrago.args["solver_options"],
             **(etrago.args.get("grid_solver_options") or {}),
         }
+        # Per-run override from the shell, e.g. for one run whose barrier
+        # does not converge: ETRAGO_GRID_SOLVER_OPTIONS='{"Method": 3}'.
+        override = os.environ.get("ETRAGO_GRID_SOLVER_OPTIONS")
+        if override:
+            solver_options.update(json.loads(override))
+            logger.info("Grid solver options from environment: %s", override)
         status, condition = etrago.network.optimize(
             solver_name=etrago.args["solver"],
             solver_options=solver_options,
