@@ -4647,6 +4647,9 @@ def apply_biogas_sh_offtake(self):
     # to total_p_nom MW in each snapshot and carries no state between hours
     # or rolling-horizon windows. (A Generator with p_min_pu = -1 does not
     # survive the market-model clustering: its p_min_pu is reset to 0.)
+    # Its level after a snapshot is weight x inflow, so e_nom must cover the
+    # longest snapshot (5 h in the grid stage); 24 h leaves the Links as the
+    # only binding cap. With e_nom = 1 h the grid stage sold only 1/5.
     sink = "biogas_sh_offtake_sink"
     _remove_component_if_exists(network, "Store", sink)
     network.add(
@@ -4654,7 +4657,7 @@ def apply_biogas_sh_offtake(self):
         sink,
         bus=sink_bus,
         carrier=sink_carrier,
-        e_nom=total_p_nom,
+        e_nom=total_p_nom * 24.0,
         e_nom_extendable=False,
         e_cyclic=False,
         e_initial=0.0,
