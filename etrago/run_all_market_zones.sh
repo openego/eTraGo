@@ -76,7 +76,7 @@ CAPACITY_FACTOR="${CAPACITY_FACTOR:-1.0}"
 # Links that keep their existing capacity in the market model (no
 # market-driven build-out): "all", "german" (at least one German zone; links
 # between two foreign zones may still be expanded), "internal" or "false"
-FIX_INTERZONAL="${FIX_INTERZONAL:-german}"
+FIX_INTERZONAL="${FIX_INTERZONAL:-false}"
 
 # H2_to_power, H2_to_CH4 and CH4_to_H2 keep the market investment in the
 # grid optimisation ("false" = the grid stage decides them again)
