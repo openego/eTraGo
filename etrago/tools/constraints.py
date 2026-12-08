@@ -36,6 +36,7 @@ import pandas as pd
 import pyomo.environ as po
 import saio
 import sqlalchemy
+import xarray as xr
 
 if "READTHEDOCS" not in os.environ:
     from etrago.tools import db
@@ -1190,12 +1191,18 @@ def _cross_border_flow_per_country(self, network, snapshots):
 
 def _cross_border_flow_per_country_linopy(self, network, snapshots):
     """
-    Extra_functionality that limits AC crossborder flows for each given
-    foreign country from/to Germany.
+    Extra_functionality that limits the net exchange between Germany and
+    each given foreign country.
     Add key 'cross_border_flow_per_country' to args.extra_functionality and
-    define dictionary of country keys and desired limitations of im/exports
-    in MWh
+    define dictionary of country keys and limits [min, max] of the net
+    export from Germany in MWh per year (negative = import into Germany).
     Example: {'cross_border_flow_per_country': {'DK':[-X, Y], 'FR':[0,0]}}
+
+    Flows are weighted with the snapshot weightings, so the limits are
+    energies. The yearly limits are scaled to the hours of the optimised
+    snapshots (e.g. per rolling-horizon window or for a short test period).
+    In market models the DE/LU zone bus can carry the country label "LU",
+    so LU counts as German there.
 
     Parameters
     ----------
@@ -1209,70 +1216,75 @@ def _cross_border_flow_per_country_linopy(self, network, snapshots):
     None.
 
     """
-
-    buses_de = network.buses.index[network.buses.country == "DE"]
-
-    countries = network.buses.country.unique()
-
-    export_per_country = pd.DataFrame(
+    limits = pd.DataFrame(
         data=self.args["extra_functionality"]["cross_border_flow_per_country"]
     ).transpose()
 
-    for cntr in export_per_country.index:
-        if cntr in countries:
-            (
-                buses_de,
-                buses_for,
-                cb0,
-                cb1,
-                cb0_link,
-                cb1_link,
-            ) = _get_crossborder_components(network, cntr)
+    german = ["DE"]
+    if self.apply_on in [
+        "pre_market_model",
+        "market_model",
+        "last_market_model",
+    ]:
+        german.append("LU")
 
-            if not network.lines.empty:
-                define_constraints(
-                    network,
-                    get_var(network, "Line", "s").loc[:, cb1].sum()
-                    - get_var(network, "Line", "s").loc[:, cb0].sum()
-                    + get_var(network, "Link", "p").loc[:, cb1_link].sum()
-                    - get_var(network, "Link", "p").loc[:, cb0_link].sum(),
-                    ">=",
-                    (export_per_country[0][cntr]),
-                    "Global",
-                    "min_cross_border-" + cntr,
-                )
+    ac_buses = network.buses[network.buses.carrier == "AC"]
+    buses_de = ac_buses.index[ac_buses.country.isin(german)]
 
-                define_constraints(
-                    network,
-                    get_var(network, "Line", "s").loc[:, cb1].sum()
-                    - get_var(network, "Line", "s").loc[:, cb0].sum()
-                    + get_var(network, "Link", "p").loc[:, cb1_link].sum()
-                    - get_var(network, "Link", "p").loc[:, cb0_link].sum(),
-                    "<=",
-                    (export_per_country[1][cntr]),
-                    "Global",
-                    "max_cross_border-" + cntr,
-                )
-            else:
-                define_constraints(
-                    network,
-                    get_var(network, "Link", "p").loc[:, cb1_link].sum()
-                    - get_var(network, "Link", "p").loc[:, cb0_link].sum(),
-                    ">=",
-                    (export_per_country[0][cntr]),
-                    "Global",
-                    "min_cross_border-" + cntr,
-                )
+    weights = network.snapshot_weightings.generators.loc[snapshots]
+    share = weights.sum() / 8760
+    weights = xr.DataArray(
+        weights.values, coords={"snapshot": snapshots}, dims="snapshot"
+    )
 
-                define_constraints(
-                    network,
-                    get_var(network, "Link", "p").loc[:, cb1_link].sum()
-                    - get_var(network, "Link", "p").loc[:, cb0_link].sum(),
-                    "<=",
-                    (export_per_country[1][cntr]),
-                    "Global",
-                    "max_cross_border-" + cntr,
-                )
+    dc_links = network.links[network.links.carrier == "DC"]
+
+    for cntr in limits.index:
+        if cntr in german:
+            continue
+        buses_for = ac_buses.index[ac_buses.country == cntr]
+        if buses_for.empty:
+            continue
+
+        # positive = export from Germany
+        terms = []
+        for c, df, var in [
+            ("Line", network.lines, "s"),
+            ("Link", dc_links, "p"),
+        ]:
+            out = df.index[df.bus0.isin(buses_de) & df.bus1.isin(buses_for)]
+            inn = df.index[df.bus0.isin(buses_for) & df.bus1.isin(buses_de)]
+            if out.empty and inn.empty:
+                continue
+            flow = get_var(network, c, var)
+            if not out.empty:
+                terms.append((flow.loc[snapshots, out] * weights).sum())
+            if not inn.empty:
+                terms.append((-1 * flow.loc[snapshots, inn] * weights).sum())
+
+        if not terms:
+            logger.warning(
+                f"cross_border_flow_per_country: no border to {cntr} found"
+            )
+            continue
+
+        lhs = sum(terms[1:], terms[0])
+        define_constraints(
+            network,
+            lhs,
+            ">=",
+            limits[0][cntr] * share,
+            "Global",
+            "min_cross_border-" + cntr,
+        )
+        define_constraints(
+            network,
+            lhs,
+            "<=",
+            limits[1][cntr] * share,
+            "Global",
+            "max_cross_border-" + cntr,
+        )
 
 
 def _generation_potential(network, carrier, cntr="all"):
