@@ -18,7 +18,7 @@
             "electrolyzer_location_group": "zone_h2",
             "electrolyzer_location_max_share": 0.25,
             "interzonal_line_limits": true,
-            "interzonal_capacity_factor": 0.7,
+            "interzonal_capacity_factor": 1.0,
             "split_h2_nodes_by_zone": true,
             "scale_uc_to_snapshot_step": true,
             "fix_interzonal_capacity_in_market": true,

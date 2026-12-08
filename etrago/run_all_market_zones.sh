@@ -71,7 +71,7 @@ START_SNAPSHOT="${RUN_START:-1}"
 #              (at least one German zone) or "internal" (two German zones)
 LINE_LIMITS="true"
 LINE_LIMITS_SCOPE="${LINE_LIMITS_SCOPE:-german}"
-CAPACITY_FACTOR="0.7"
+CAPACITY_FACTOR="${CAPACITY_FACTOR:-1.0}"
 
 # Links that keep their existing capacity in the market model (no
 # market-driven build-out): "all", "german" (at least one German zone; links
