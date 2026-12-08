@@ -845,8 +845,29 @@ def focus_protection_requested(cluster_within):
     return False
 
 
+def focus_buffer_m(etrago):
+    """Buffer around the focus region in metres (setting focus_buffer_km)."""
+    km = etrago.args["network_clustering"]["method"].get("focus_buffer_km", 0)
+    return float(km or 0) * 1000.0
+
+
+def focus_mask(etrago, network, buses_gdf, focus_polygon):
+    """Buses inside the focus region, widened by focus_buffer_km.
+
+    Buses in the buffer ring only count if they are German, so the buffer
+    does not pull in Danish buses or other neighbours.
+    """
+    mask = buses_gdf.geometry.within(focus_polygon)
+    buffer_m = focus_buffer_m(etrago)
+    if buffer_m > 0:
+        in_buffer = buses_gdf.geometry.within(focus_polygon.buffer(buffer_m))
+        german = network.buses.country.reindex(buses_gdf.index) == "DE"
+        mask = mask | (in_buffer & german)
+    return mask
+
+
 def buses_inside_focus_region(etrago, network, focus_region):
-    """Return bus indices located strictly inside the configured focus."""
+    """Return bus indices inside the configured focus (plus buffer)."""
     if isinstance(focus_region, list):
         if "oep.iks.cs.ovgu.de" in str(etrago.engine.url):
             saio.register_schema("tables", etrago.engine)
@@ -878,7 +899,9 @@ def buses_inside_focus_region(etrago, network, focus_region):
         raise ValueError("CRS of your focus region must be imported.")
 
     focus_polygon = focus_gdf.to_crs(buses_gdf.crs).geometry.unary_union
-    return buses_gdf.index[buses_gdf.geometry.within(focus_polygon)]
+    return buses_gdf.index[
+        focus_mask(etrago, network, buses_gdf, focus_polygon)
+    ]
 
 
 def _export_focus_buses(
@@ -1558,8 +1581,8 @@ def focus_weighting(
     focus_gdf = focus_gdf.to_crs(buses_gdf.crs)
     focus_polygon = focus_gdf.geometry.unary_union
 
-    # identify buses within focus region
-    mask = buses_gdf.geometry.within(focus_polygon)
+    # identify buses within focus region (plus focus_buffer_km)
+    mask = focus_mask(etrago, network, buses_gdf, focus_polygon)
     inside = buses_gdf[mask]
     outside = buses_gdf[~mask]
 

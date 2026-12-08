@@ -103,6 +103,7 @@
     "network_clustering": {
         "method": {
             "focus_region": null,
+            "focus_buffer_km": 0,
             "per_country": true,
             "algorithm": "kmedoids-dijkstra",
             "remove_stubs": false,

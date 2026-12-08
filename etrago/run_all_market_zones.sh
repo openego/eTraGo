@@ -117,6 +117,10 @@ case "${ZONE_SHAPES,,}" in
     *) echo "ERROR: ZONE_SHAPES must be Basic or Reconstructed, found '$ZONE_SHAPES'."; exit 1 ;;
 esac
 
+# FOCUS_BUFFER_KM: widen the focus region by this distance [km]; buses in
+#              the buffer ring count as focus only if they are German
+FOCUS_BUFFER_KM="${FOCUS_BUFFER_KM:-30}"
+
 # Preserve the original configuration
 CONFIG_BACKUP="$(mktemp)"
 cp "$CONFIG" "$CONFIG_BACKUP"
@@ -168,6 +172,7 @@ for ZONE in "${ZONES[@]}"; do
     H2_RETROFIT_SHARE="$H2_RETROFIT_SHARE" \
     H2_RETROFIT_COST="$H2_RETROFIT_COST" \
     ZONE_SHAPES="$ZONE_SHAPES" \
+    FOCUS_BUFFER_KM="$FOCUS_BUFFER_KM" \
     CONFIG="$CONFIG" \
     python - <<'PY'
 import json
@@ -286,6 +291,13 @@ args["skip_snapshots"] = 5
 
 # Focus-region configuration
 cluster_method["focus_region"] = FOCUS_REGION
+try:
+    focus_buffer_km = float(os.environ["FOCUS_BUFFER_KM"])
+except ValueError:
+    raise SystemExit("ERROR: FOCUS_BUFFER_KM must be a number.")
+if focus_buffer_km < 0:
+    raise SystemExit(f"ERROR: FOCUS_BUFFER_KM must be >= 0, found {focus_buffer_km}.")
+cluster_method["focus_buffer_km"] = focus_buffer_km
 focus_clusters = int(os.environ["FOCUS_CLUSTERS"])
 
 electricity["cluster_within_focus"] = True
@@ -391,6 +403,7 @@ print("  h2_retrofit_capacity_share:", market["h2_retrofit_capacity_share"])
 print("  h2_retrofit_capital_cost:", market["h2_retrofit_capital_cost"])
 print("  skip_snapshots:", args["skip_snapshots"])
 print("  focus districts:", len(focus_region))
+print("  focus_buffer_km:", cluster_method.get("focus_buffer_km", 0))
 print("  cluster_within_focus:", cluster_within_focus)
 print("  load_shedding:", args["load_shedding"])
 print("  solver:", args["solver"])
