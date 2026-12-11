@@ -395,6 +395,30 @@ price_cases:
       de_price_series: "de_price_crisis_2035.csv"
       annual_market_value_eur_per_mwh: null
 
+    # high_2035 with the foreign gas supply shifted as well. In the other
+    # cases the 12 foreign CH4 generators keep their eGon prices (about
+    # 30-52 EUR/MWh), so a higher German price only moves German demand to
+    # imports and the German gas price stays near 51 EUR/MWh. Here every
+    # foreign price rises by (63.069 - 40.9765) = +22.09 EUR/MWh, where
+    # 40.9765 EUR/MWh is the eGon German reference (= legacy_egon case).
+    # The German price series must come from a run of this case: run
+    # post_eeg first, then export it with tools/export_de_market_price.py
+    # before the follow-on EEG runs (post_eeg does not use it).
+    high_2035_fx:
+      description: >
+        high_2035 with foreign gas prices shifted by the same amount.
+      gas_commodity_price_eur_per_mwh_fuel: 34.125
+      gas_source: "EWI (2022), extrapolated/model-derived 2035 value"
+      gas_value_status: "high-price sensitivity, foreign prices shifted"
+      co2_price_eur_per_tco2: 144.0
+      co2_source: "UBA (2025), EU ETS 1 assumption for 2035"
+      emission_factor_tco2_per_mwh_fuel: 0.201
+      swfl_import_adder_eur_per_mwh_fuel: 0.0
+      shift_foreign_gas_prices: true
+      foreign_gas_price_reference_eur_per_mwh_fuel: 40.9765
+      de_price_series: "de_price_high_2035_fx.csv"
+      annual_market_value_eur_per_mwh: null
+
   biomethane:
       project_92_9:
           description: >
@@ -734,6 +758,36 @@ swfl_unit_cases:
     biomass_boiler: true
     heat_pump_source_temperature: true
 
+  # plan_2035 updated with SWFL's answers (December 2026): K5 is
+  # decommissioned by 2035 (measure package 3), and K12/K13 run on hydrogen
+  # with a reduced output of 42/46 MWth. Their electric capacity on H2 is
+  # not known; the "h2_2035" CHP set scales today's values by the heat
+  # output (113.4 x 42/80 = 59.5 and 127.6 x 46/90 = 65.2 MWel). H2 comes
+  # from the nearest eGon H2 grid bus at its nodal price. The reserve
+  # boiler (technical.swfl.reserve_gas_boiler) covers the peak that is left
+  # when the heat pumps are off; it burns certified biomethane, as the SWFL
+  # fossil CO2 cap is 0.
+  plan_2035_h2:
+    description: "Transformation plan 2035 with SWFL's answers: K12/K13 on H2 at 42/46 MWth, no K5, no K11, reserve boiler on certified biomethane."
+    central_gas_to_power: true
+    boilers:
+      - "swfl_real_k12"
+      - "swfl_real_k13"
+    resistive_heaters:
+      - "swfl_real_ehk1"
+      - "swfl_real_ehk2"
+    boiler_heat_capacity_mw:
+      swfl_real_k12: 42.0
+      swfl_real_k13: 46.0
+    hydrogen_units:
+      - "swfl_real_k12"
+      - "swfl_real_k13"
+    chp_parameter_set: "h2_2035"
+    reserve_gas_boiler: true
+    reserve_boiler_fuel: "certified_biomethane"
+    biomass_boiler: true
+    heat_pump_source_temperature: true
+
 # -----------------------------------------------------------------------------
 # BIOMETHANE ELIGIBILITY AT SWFL
 # -----------------------------------------------------------------------------
@@ -878,6 +932,35 @@ biogas_route_cases:
     add_swfl_raw_biogas_supply: true
     
     # upgraded biomethane -> HGV transport-energy demand.
+    add_biomethane_transport_supply: true
+
+
+  # As hybrid_raw_swfl_transport, but without raw biogas to SWFL: SWFL
+  # cannot burn raw biogas in any unit (SWFL, December 2026).
+  hybrid_transport:
+    description: >
+      Onsite electricity and heat, upgraded biomethane to the public CH4
+      grid and to trucks; no raw biogas to SWFL.
+
+    add_local_generation: true
+    add_gas_grid_generation: true
+    add_swfl_direct_supply: false
+    add_swfl_raw_biogas_supply: false
+    add_biomethane_transport_supply: true
+
+  # As hybrid_transport, plus upgraded Biogas.SH biomethane from the central
+  # storage to SWFL (biogas_sh.storage.storage_to_swfl, 50 MW). Use with
+  # biomethane_use_case "k12_k13_only"; the reserve boiler can burn it too
+  # (unit case plan_2035_h2).
+  hybrid_transport_swfl:
+    description: >
+      Onsite electricity and heat, upgraded biomethane to the public CH4
+      grid, to trucks and to SWFL; no raw biogas to SWFL.
+
+    add_local_generation: true
+    add_gas_grid_generation: true
+    add_swfl_direct_supply: true
+    add_swfl_raw_biogas_supply: false
     add_biomethane_transport_supply: true
 
 # -----------------------------------------------------------------------------
@@ -1051,6 +1134,25 @@ technical:
             c_m: 1.09
             c_v: 0.01
 
+        # K12/K13 on hydrogen in 2035 (SWFL: 42/46 MWth). Electric
+        # capacity scaled with the heat output (assumption until SWFL
+        # gives the H2 values); efficiency and c_m as k13_calibrated.
+        # Selected by the swfl unit case (chp_parameter_set), which
+        # overrides parameter_set above.
+        h2_2035:
+
+          swfl_real_k12:
+            electric_capacity_mw: 59.5
+            electric_efficiency: 0.48
+            c_m: 1.09
+            c_v: 0.01
+
+          swfl_real_k13:
+            electric_capacity_mw: 65.2
+            electric_efficiency: 0.48
+            c_m: 1.09
+            c_v: 0.01
+
       # KWKG CHP bonus (KWK-Zuschlag) -- OFF by default, sensitivity.
       #
       # The KWKG pays a fixed bonus per MWh of CHP electricity on top of the
@@ -1108,6 +1210,10 @@ technical:
       charger_efficiency: 1.0
       discharger_efficiency: 1.0
       standing_loss_per_hour: 0.0004
+      # Fixed charge and discharge power. null = extendable at no cost
+      # (the solver picks any size: 0 MW in a one-week test). 164 MW is the
+      # discharge power the full-year run chose; SWFL has not given a value.
+      power_mw: 164.0
 
 
     # -------------------------------------------------------------------------
@@ -1262,11 +1368,49 @@ technical:
     # -------------------------------------------------------------------------
     # Optional reserve heating plant
     # -------------------------------------------------------------------------
+    # Only built in unit cases with reserve_gas_boiler: true. The fuel comes
+    # from the unit case (reserve_boiler_fuel): "natural_gas" (default) or
+    # "certified_biomethane" (operating_framework.certified_biomethane price).
+    # Efficiency as the other SWFL boilers (was 1.0, used in no run so far).
     reserve_gas_boiler:
 
       heat_capacity_mw: 203.0
 
-      efficiency: 1.0
+      efficiency: 0.90
+
+    # -------------------------------------------------------------------------
+    # Hydrogen supply for the units in a unit case's hydrogen_units list
+    # -------------------------------------------------------------------------
+    # The units draw H2 from a SWFL H2 bus, fed in one of two ways:
+    #   mode "fixed_price" (default): unlimited supply at price_eur_per_mwh.
+    #       137 EUR(2024)/MWh (NCV) is the wholesale price of green H2 for
+    #       2035 in UBA/Prognos, Rahmendaten fuer die Treibhausgas-
+    #       Projektionen 2026, Table 6 (mix of domestic electrolysis and
+    #       imports; assumes the H2 core network from 2032). Delivery to the
+    #       plant comes on top (transport_cost_eur_per_mwh).
+    #   mode "german_node": a link, added after gas clustering, from the
+    #       German H2 node outside the focus region with the most
+    #       electrolysis (eGon 2035 has no H2 pipelines; the Flensburg node
+    #       has 1 MW of electrolysis and steam reforming only). SWFL then
+    #       pays that node's hourly price, about 31 EUR/MWh mean and
+    #       8-16 EUR/MWh median in the 2035 runs, far below UBA.
+    #       bus: null picks the node; link_p_nom_mw: null = the units' fuel
+    #       capacity.
+    #   mode "price_series": unlimited supply at an hourly price, csv_path x
+    #       price_factor. data/h2_price_german_node_high_2035.csv is the
+    #       market-stage price of the German H2 node (bus 77410) in the
+    #       post_eeg high_2035 run of November 2026 (before the foreign gas
+    #       fix): mean 31.05, median 16, max 183 EUR/MWh. x4.4 gives a mean
+    #       of 136.6 EUR/MWh, about UBA's 137, but a median of 69, so H2 is
+    #       cheaper than certified biomethane (93.9) in most hours.
+    hydrogen_supply:
+      mode: "price_series"
+      csv_path: "data/h2_price_german_node_high_2035.csv"
+      price_factor: 4.4
+      price_eur_per_mwh: 137.0
+      transport_cost_eur_per_mwh: 0.0
+      bus: null
+      link_p_nom_mw: null
 
     # -------------------------------------------------------------------------
     # Biomass boiler (SWFL transformation plan, phase 3, 2031-2035)
@@ -1324,10 +1468,11 @@ technical:
     #       period, not an engine size, and probably not the limit of a
     #       follow-on award (paid hours on the installed capacity instead).
     #   "installed_electric_capacity_mwel" (21.0 MW): the installed engines.
-    #       More defensible for the follow-on case; use as sensitivity.
+    #       More defensible for the follow-on case. Used from December 2026
+    #       (runs before that used hbl_95_mwel).
     # The flex case is sized as max(installed, annual el / flex_design_hours)
     # and is not affected.
-    onsite_capacity_column: "hbl_95_mwel"
+    onsite_capacity_column: "installed_electric_capacity_mwel"
 
     digester_heat:
       mode: "off"

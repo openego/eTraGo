@@ -1,0 +1,27 @@
+# Final runs (December 2026), step 1: post-EEG at high gas price with the
+# foreign gas prices shifted (high_2035_fx), SWFL plan 2035 with K12/K13 on
+# H2 (plan_2035_h2) or certified biomethane, project biomethane to SWFL
+# (hybrid_transport_swfl, biomethane_use_case k12_k13_only), no raw biogas. Onsite
+# CHP at the installed 21 MW. No CO2 sale (co2_sale_case none); the revenue a
+# sale would have brought is computed afterwards from the upgraded biomethane.
+# Post-EEG does not use the German price series.
+#
+#   nohup python run_scenario_matrix.py --runs final_runs_dec_step1.yaml > final_step1.log 2>&1 &
+#
+# When its market stage is written, export the German price for step 2:
+#
+#   python -m etrago.tools.export_de_market_price <post_eeg run folder>
+#
+# This writes de_price_high_2035_fx.csv, which the follow-on runs need.
+
+runs:
+  - label: "post-EEG, high gas (fx)"
+    support_case: "post_eeg"
+    fossil_gas_price_case: "high_2035_fx"
+    biomethane_price_case: "project_92_9"
+    co2_sale_case: "none"
+    heat_pump_case: "two"
+    swfl_unit_case: "plan_2035_h2"
+    biomethane_use_case: "k12_k13_only"
+    biogas_route_case: "hybrid_transport_swfl"
+    offtake_case: "none"

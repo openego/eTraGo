@@ -1,0 +1,27 @@
+# Final runs (December 2026), step 2: follow-on EEG without and with flex,
+# same settings as step 1. Needs de_price_high_2035_fx.csv from step 1.
+#
+#   nohup python run_scenario_matrix.py --runs final_runs_dec_step2.yaml > final_step2.log 2>&1 &
+
+runs:
+  - label: "follow-on EEG, no flex, high gas (fx)"
+    support_case: "followon_eeg_no_flex"
+    fossil_gas_price_case: "high_2035_fx"
+    biomethane_price_case: "project_92_9"
+    co2_sale_case: "none"
+    heat_pump_case: "two"
+    swfl_unit_case: "plan_2035_h2"
+    biomethane_use_case: "k12_k13_only"
+    biogas_route_case: "hybrid_transport_swfl"
+    offtake_case: "none"
+
+  - label: "follow-on EEG, flex, high gas (fx)"
+    support_case: "followon_eeg_flex"
+    fossil_gas_price_case: "high_2035_fx"
+    biomethane_price_case: "project_92_9"
+    co2_sale_case: "none"
+    heat_pump_case: "two"
+    swfl_unit_case: "plan_2035_h2"
+    biomethane_use_case: "k12_k13_only"
+    biogas_route_case: "hybrid_transport_swfl"
+    offtake_case: "none"

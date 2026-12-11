@@ -112,11 +112,13 @@ def grid_optimization(
         df.where(df.abs() > pu_tol, other=0.0, inplace=True)
 
     if mc_tol > 0.0:
-        for df in (
-            self.network.generators_t.marginal_cost,
-            self.network.links_t.marginal_cost,
-        ):
-            df.where((df.abs() >= mc_tol) | df.isna(), other=0.0, inplace=True)
+        # Cast to float first: an in-place where fails on mixed dtypes,
+        # e.g. with an hourly cost series next to columns of another type.
+        for pnl in (self.network.generators_t, self.network.links_t):
+            df = pnl.marginal_cost.astype(float)
+            pnl.marginal_cost = df.where(
+                (df.abs() >= mc_tol) | df.isna(), other=0.0
+            )
         for component in (
             self.network.generators,
             self.network.links,

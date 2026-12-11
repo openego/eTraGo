@@ -1069,6 +1069,14 @@ def _resolve_config_core(
                 swfl_import_adder
             ),
 
+            # Shift of the foreign CH4 supply prices (see
+            # apply_network_price_scenario). None keeps the eGon values.
+            "foreign_gas_price_reference_eur_per_mwh_fuel": (
+                float(fossil_gas["foreign_gas_price_reference_eur_per_mwh_fuel"])
+                if bool(fossil_gas.get("shift_foreign_gas_prices", False))
+                else None
+            ),
+
             "gas_source": str(
                 fossil_gas.get(
                     "gas_source",
@@ -1589,6 +1597,48 @@ def apply_network_price_scenario(
         ch4_ng_ids,
         "marginal_cost",
     ] = fossil_gas_cost
+
+    # ------------------------------------------------------------
+    # Foreign gas supply (optional)
+    #
+    # The foreign CH4 generators keep their eGon prices (about 30-52
+    # EUR/MWh), so a higher German price only shifts German demand to
+    # imports. With shift_foreign_gas_prices the foreign prices move by
+    # the same amount as the German one, relative to the eGon reference
+    # German price (40.9765 EUR/MWh = legacy_egon case).
+    # ------------------------------------------------------------
+
+    foreign_reference = prices.get(
+        "foreign_gas_price_reference_eur_per_mwh_fuel"
+    )
+
+    if foreign_reference is not None:
+
+        foreign_ids = network.generators.index[
+            network.generators["carrier"].astype(str).eq("CH4")
+            & network.generators["bus"]
+            .map(network.buses["country"])
+            .ne("DE")
+        ]
+
+        foreign_shift = fossil_gas_cost - float(foreign_reference)
+
+        network.generators.loc[
+            foreign_ids,
+            "marginal_cost",
+        ] += foreign_shift
+
+        print(
+            f"FOREIGN GAS: {len(foreign_ids)} CH4 generators shifted by "
+            f"{foreign_shift:+.4f} EUR/MWh_fuel "
+            f"(reference {float(foreign_reference):.4f})."
+        )
+
+        if len(foreign_ids) == 0:
+            raise ScenarioConfigError(
+                "shift_foreign_gas_prices is set but no foreign CH4 "
+                "generators were found."
+            )
 
     # ============================================================
     # BASELINE RUN WITHOUT BIOGAS.SH
@@ -2774,12 +2824,12 @@ def apply_config_to_args(
     # SWFL natural-gas bus / public-grid supply link must exist.
     # ---------------------------------------------------------------------
 
+    # Always on: without it the SWFL natural-gas bus has no link to the
+    # public CH4 grid when no biogas route goes to SWFL (hybrid_transport),
+    # and gas clustering fails on the isolated CH4 bus.
     biogas[
         "ensure_swfl_gas_access"
-    ] = bool(
-        add_swfl_biomethane_supply
-        or add_swfl_raw_biogas_supply
-    )
+    ] = True
 
 
     # =====================================================================
@@ -3358,14 +3408,131 @@ def apply_config_to_args(
         resistive_data,
     )
 
+    boilers_by_name = {
+        str(asset.get("name")): asset
+        for asset in central_heat["boilers"]
+        if isinstance(asset, MutableMapping)
+    }
+
+    # Unit-case heat capacities (e.g. K12/K13 on H2 at 42/46 MWth).
+    capacity_overrides = {
+        str(name): float(value)
+        for name, value in (
+            units.get("boiler_heat_capacity_mw") or {}
+        ).items()
+    }
+
+    unknown_overrides = set(capacity_overrides) - selected_boilers
+
+    if unknown_overrides:
+        raise ScenarioConfigError(
+            "boiler_heat_capacity_mw names boilers that are not selected: "
+            f"{sorted(unknown_overrides)}"
+        )
+
+    for name, value in capacity_overrides.items():
+
+        if value <= 0:
+            raise ScenarioConfigError(
+                f"boiler_heat_capacity_mw of {name!r} must be > 0."
+            )
+
+        boilers_by_name[name]["heat_capacity_mw"] = value
+
+    # Units that burn hydrogen instead of natural gas. They may still burn
+    # certified biomethane and (biomethane_use_case) Biogas.SH biomethane.
+    hydrogen_units = {
+        str(name) for name in (units.get("hydrogen_units") or [])
+    }
+
+    unknown_hydrogen = hydrogen_units - selected_boilers
+
+    if unknown_hydrogen:
+        raise ScenarioConfigError(
+            "hydrogen_units names boilers that are not selected: "
+            f"{sorted(unknown_hydrogen)}"
+        )
+
+    hydrogen_cfg = technical_swfl.get("hydrogen_supply") or {}
+
+    if hydrogen_units and not hydrogen_cfg:
+        raise ScenarioConfigError(
+            "The unit case sets hydrogen_units but "
+            "technical.swfl.hydrogen_supply is missing."
+        )
+
+    for name, asset in boilers_by_name.items():
+
+        if name in hydrogen_units:
+            asset["base_fuels"] = ["hydrogen"]
+        elif "hydrogen" in [str(f) for f in asset.get("base_fuels", [])]:
+            asset["base_fuels"] = ["natural_gas"]
+
+    central_heat["hydrogen_supply"] = (
+        {
+            "mode": str(hydrogen_cfg.get("mode", "fixed_price")),
+            "price_eur_per_mwh": hydrogen_cfg.get("price_eur_per_mwh"),
+            "csv_path": hydrogen_cfg.get("csv_path"),
+            "price_factor": float(hydrogen_cfg.get("price_factor", 1.0)),
+            "bus": hydrogen_cfg.get("bus"),
+            "link_p_nom_mw": hydrogen_cfg.get("link_p_nom_mw"),
+            "transport_cost_eur_per_mwh": float(
+                hydrogen_cfg.get("transport_cost_eur_per_mwh", 0.0)
+            ),
+        }
+        if hydrogen_units
+        else {}
+    )
+
+    if hydrogen_units:
+
+        h2_mode = central_heat["hydrogen_supply"]["mode"]
+
+        if h2_mode not in ("fixed_price", "price_series", "german_node"):
+            raise ScenarioConfigError(
+                "technical.swfl.hydrogen_supply.mode must be 'fixed_price', "
+                f"'price_series' or 'german_node', got {h2_mode!r}."
+            )
+
+        if h2_mode == "price_series" and not central_heat["hydrogen_supply"]["csv_path"]:
+            raise ScenarioConfigError(
+                "hydrogen_supply.mode 'price_series' needs csv_path."
+            )
+
+        if h2_mode == "fixed_price":
+            price = central_heat["hydrogen_supply"]["price_eur_per_mwh"]
+            if price is None or float(price) < 0:
+                raise ScenarioConfigError(
+                    "hydrogen_supply.mode 'fixed_price' needs "
+                    "price_eur_per_mwh >= 0."
+                )
+            central_heat["hydrogen_supply"]["price_eur_per_mwh"] = float(price)
+            source = f"at a fixed {float(price):.1f} EUR/MWh"
+        elif h2_mode == "price_series":
+            source = (
+                "at the hourly price of "
+                f"{central_heat['hydrogen_supply']['csv_path']} x "
+                f"{central_heat['hydrogen_supply']['price_factor']:g}"
+            )
+        else:
+            source = "from the German H2 node"
+
+        print(
+            f"SWFL HYDROGEN: {', '.join(sorted(hydrogen_units))} burn H2 "
+            f"{source}."
+        )
+
 
     selected_heat_capacity = sum(
-        float(
-            boiler_data[
-                name
-            ][
-                "heat_capacity_mw"
-            ]
+        capacity_overrides.get(
+            name,
+            float(
+                boiler_data[
+                    name
+                ][
+                    "heat_capacity_mw"
+                ]
+            ),
         )
         for name in selected_boilers
     )
@@ -3431,7 +3598,11 @@ def apply_config_to_args(
 
         chp_units_cfg = chp_coupling.get("units") or {}
 
-        chp_set = str(chp_coupling.get("parameter_set", "default"))
+        # A unit case may pick its own set (plan_2035_h2: "h2_2035").
+        chp_set = str(
+            units.get("chp_parameter_set")
+            or chp_coupling.get("parameter_set", "default")
+        )
 
         if chp_set != "default":
 
@@ -3569,8 +3740,11 @@ def apply_config_to_args(
                 ]
             )
 
+            # A unit-case set (H2 units at reduced output) replaces the
+            # plant and need not match the 241 MW_el of today's plant.
             if (
                 gas_to_power_active
+                and not units.get("chp_parameter_set")
                 and abs(coupled_el_total - configured_el)
                 > 0.01 * configured_el
             ):
@@ -3622,6 +3796,25 @@ def apply_config_to_args(
             False,
         )
     )
+
+    reserve_data = technical_swfl.get("reserve_gas_boiler") or {}
+
+    for key in ("heat_capacity_mw", "efficiency"):
+        if key in reserve_data:
+            reserve[key] = float(reserve_data[key])
+
+    # "natural_gas" (SWFL natural-gas bus) or "certified_biomethane".
+    reserve_fuel = str(
+        units.get("reserve_boiler_fuel", "natural_gas")
+    ).strip()
+
+    if reserve_fuel not in ("natural_gas", "certified_biomethane"):
+        raise ScenarioConfigError(
+            "reserve_boiler_fuel must be 'natural_gas' or "
+            f"'certified_biomethane', got {reserve_fuel!r}."
+        )
+
+    reserve["fuel"] = reserve_fuel
 
 
     # =====================================================================
@@ -3951,17 +4144,22 @@ def apply_config_to_args(
 
         price = float(certified.get("price_eur_per_mwh_hs", 92.9))
         # Units that are not operational in the selected case (K11 in
-        # plan_2035) cannot buy certified biomethane.
+        # plan_2035) cannot buy certified biomethane. H2 units (K12/K13 in
+        # plan_2035_h2) can, so H2 and biomethane compete.
         units = [
             str(unit)
             for unit in certified.get("eligible_units", [])
             if str(unit) in selected_boilers
         ]
 
-        if price < 0.0 or not units:
+        reserve_certified = bool(
+            reserve["active"] and reserve["fuel"] == "certified_biomethane"
+        )
+
+        if price < 0.0 or not (units or reserve_certified):
             raise ScenarioConfigError(
                 "certified_biomethane needs price_eur_per_mwh_hs >= 0 and "
-                "at least one eligible unit."
+                "at least one eligible unit or the reserve boiler."
             )
 
         central_heat["certified_biomethane"] = {

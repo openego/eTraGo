@@ -676,20 +676,99 @@ def apply_swfl_real_system(
         False,
     ):
 
-        reserve_gas_bus = str(
-            reserve_cfg.get(
-                "gas_bus",
-                swfl_ch4_bus,
-            )
+        reserve_fuel = str(
+            reserve_cfg.get("fuel", "natural_gas")
         )
 
-        ensure_bus(
-            network=network,
-            name=reserve_gas_bus,
-            carrier="CH4",
-            x=x,
-            y=y,
-        )
+        if reserve_fuel == "certified_biomethane":
+
+            certified_cfg = (
+                heat_units_cfg.get("certified_biomethane") or {}
+            )
+
+            if "price_eur_per_mwh_hs" not in certified_cfg:
+                raise ValueError(
+                    "The reserve boiler burns certified biomethane, but "
+                    "no certified biomethane price is configured."
+                )
+
+            certified_bus = ensure_certified_biomethane_supply(
+                network,
+                price=float(certified_cfg["price_eur_per_mwh_hs"]),
+                x=x,
+                y=y,
+            )
+
+            # Own fuel bus, so certified biomethane and (if the Biogas.SH
+            # storage -> SWFL route is on) the project's biomethane share
+            # the boiler's capacity.
+            reserve_gas_bus = "swfl_real_reserve_boiler_fuel_bus"
+            ensure_carrier(network, "swfl_real_boiler_fuel")
+            ensure_bus(
+                network=network,
+                name=reserve_gas_bus,
+                carrier="swfl_real_boiler_fuel",
+                x=x,
+                y=y,
+            )
+
+            reserve_fuel_sources = [
+                (certified_bus, "swfl_real_certified_biomethane_to_boiler",
+                 "swfl_real_reserve_boiler_certified_biomethane_supply"),
+            ]
+
+            project_biomethane_bus = str(
+                heat_units_cfg.get(
+                    "biomethane_bus",
+                    "swfl_real_biomethane_ch4_bus",
+                )
+            )
+
+            if (
+                _as_bool(reserve_cfg.get("use_project_biomethane", True), True)
+                and project_biomethane_bus in network.buses.index
+            ):
+                reserve_fuel_sources.append(
+                    (project_biomethane_bus, "swfl_real_biomethane_to_boiler",
+                     "swfl_real_reserve_boiler_biomethane_supply")
+                )
+
+            reserve_fuel_input = float(
+                reserve_cfg.get("heat_capacity_mw", 203.0)
+            ) / float(reserve_cfg.get("efficiency", 1.0))
+
+            for source_bus, carrier, link_name in reserve_fuel_sources:
+                ensure_carrier(network, carrier)
+                remove_components(network, "Link", [link_name])
+                network.add(
+                    "Link",
+                    link_name,
+                    bus0=source_bus,
+                    bus1=reserve_gas_bus,
+                    carrier=carrier,
+                    p_nom=reserve_fuel_input,
+                    p_nom_extendable=False,
+                    efficiency=1.0,
+                    marginal_cost=0.0,
+                    capital_cost=0.0,
+                )
+
+        else:
+
+            reserve_gas_bus = str(
+                reserve_cfg.get(
+                    "gas_bus",
+                    swfl_ch4_bus,
+                )
+            )
+
+            ensure_bus(
+                network=network,
+                name=reserve_gas_bus,
+                carrier="CH4",
+                x=x,
+                y=y,
+            )
 
         add_reserve_gas_boiler(
             network=network,
@@ -803,7 +882,27 @@ def get_swfl_area_buses(network, settings: Dict[str, Any]) -> Set[str]:
         return {str(b) for b in explicit if str(b) in existing}
 
     if area_mode == "ding0_mv_grid_districts":
-        return get_swfl_area_buses_from_ding0_mv_grid_districts(network, settings)
+        area_buses = get_swfl_area_buses_from_ding0_mv_grid_districts(network, settings)
+
+        # Gas and hydrogen grid buses inside Flensburg are network nodes, not
+        # SWFL assets. CH4 bus 47538 feeds the gas boilers and CHPs of about
+        # 20 other district heating grids and 13 industrial CHPs; removing
+        # its links left those heat loads without supply (load shedding).
+        excluded = {
+            str(c)
+            for c in settings.get(
+                "area_exclude_bus_carriers",
+                ["CH4", "H2_grid", "H2", "H2_saltcavern"],
+            )
+        }
+        carriers = network.buses["carrier"].astype(str)
+        dropped = {
+            b for b in area_buses
+            if b in carriers.index and carriers[b] in excluded
+        }
+        if dropped:
+            print(f"  area buses kept out of the removal (gas/H2): {sorted(dropped)}")
+        return area_buses - dropped
 
     raise ValueError(
         f"Unsupported swfl_real_system area_mode={area_mode!r}. "
@@ -1004,7 +1103,6 @@ def remove_existing_flensburg_assets(network, area_buses: Set[str], settings: Di
         protected_prefixes=protected_prefixes,
         keep_components=keep_components,
     )
-    remove_components(network, "Load", load_ids)
 
     # Generators connected to area buses.
     gen_ids = component_indices_connected_to_buses(
@@ -1014,7 +1112,6 @@ def remove_existing_flensburg_assets(network, area_buses: Set[str], settings: Di
         protected_prefixes=protected_prefixes,
         keep_components=keep_components,
     )
-    remove_components(network, "Generator", gen_ids)
 
     # Conversion links connected to area buses. Carrier filter prevents deleting
     # unrelated transmission links just because one endpoint is in Flensburg.
@@ -1030,7 +1127,45 @@ def remove_existing_flensburg_assets(network, area_buses: Set[str], settings: Di
         keep_components=keep_components,
         carrier_patterns=patterns,
     )
+    _report_area_removal(network, area_buses, load_ids, gen_ids, link_ids)
+    remove_components(network, "Load", load_ids)
+    remove_components(network, "Generator", gen_ids)
     remove_components(network, "Link", link_ids)
+
+
+def _report_area_removal(network, area_buses, load_ids, gen_ids, link_ids) -> None:
+    """Print what the SWFL area removal touches (check for side effects).
+
+    Links that connect an area bus with a bus outside the area may supply
+    loads outside Flensburg (e.g. gas boilers of other district heating
+    grids fed from a CH4 bus inside the area).
+    """
+    buses = network.buses
+    area = sorted(str(b) for b in area_buses if str(b) in buses.index.astype(str))
+    print("\nSWFL AREA REMOVAL")
+    print("  area buses by carrier:",
+          buses.loc[area, "carrier"].astype(str).value_counts().to_dict())
+    print("  removed loads by carrier:",
+          network.loads.loc[list(load_ids), "carrier"].astype(str).value_counts().to_dict())
+    print("  removed generators by carrier:",
+          network.generators.loc[list(gen_ids), "carrier"].astype(str).value_counts().to_dict())
+    links = network.links.loc[list(link_ids)]
+    print("  removed links by carrier:",
+          links["carrier"].astype(str).value_counts().to_dict())
+    area_set = set(area)
+    outside = links[
+        ~links["bus0"].astype(str).isin(area_set)
+        | ~links["bus1"].astype(str).isin(area_set)
+    ]
+    print(f"  removed links reaching outside the area: {len(outside)}")
+    for name, row in outside.iterrows():
+        print(f"    {name}: {row['carrier']} {row['bus0']} -> {row['bus1']}, "
+              f"p_nom {float(row['p_nom']):.1f}")
+    non_ac = buses.loc[area][~buses.loc[area, "carrier"].astype(str).isin(
+        ["AC", "central_heat", "rural_heat", "dsm", "Li_ion", "BEV_charger",
+         "central_heat_store", "rural_heat_store"])]
+    print("  non-electric/heat area buses:",
+          {b: str(c) for b, c in non_ac["carrier"].items()})
 
 
 def remove_existing_heat_pumps(
@@ -1946,6 +2081,13 @@ def add_swfl_heat_store(
     e_nom_max = float("inf") if e_nom_max is None else float(e_nom_max)
     standing_loss = float(cfg.get("standing_loss_per_hour", 0.0))
 
+    # Charge/discharge power (MW_th). null keeps the old behaviour:
+    # extendable at no cost, which leaves the size to the solver (it chose
+    # 143/164 MW in one full-year run and 0 MW in a one-week test).
+    power_mw = cfg.get("power_mw")
+    power_extendable = power_mw in (None, "")
+    power_p_nom = 0.0 if power_extendable else float(power_mw)
+
     if not (0.0 < eff_charge <= 1.0 and 0.0 < eff_discharge <= 1.0):
         raise ValueError(
             "SWFL heat store: charger/discharger efficiency must be in (0, 1]."
@@ -1973,8 +2115,8 @@ def add_swfl_heat_store(
         bus0=heat_bus,
         bus1=store_bus,
         carrier=f"{carrier}_charger",
-        p_nom_extendable=True,
-        p_nom=0.0,
+        p_nom_extendable=power_extendable,
+        p_nom=power_p_nom,
         efficiency=eff_charge,
         capital_cost=0.0,
         marginal_cost=0.0,
@@ -1986,8 +2128,8 @@ def add_swfl_heat_store(
         bus0=store_bus,
         bus1=heat_bus,
         carrier=f"{carrier}_discharger",
-        p_nom_extendable=True,
-        p_nom=0.0,
+        p_nom_extendable=power_extendable,
+        p_nom=power_p_nom,
         efficiency=eff_discharge,
         capital_cost=0.0,
         marginal_cost=0.0,
@@ -2627,7 +2769,7 @@ def add_central_heat_units(
         if str(name).strip()
     }
 
-    certified_bus = "swfl_real_certified_biomethane_bus"
+    certified_bus = CERTIFIED_BIOMETHANE_BUS
 
     if certified_units:
 
@@ -2639,33 +2781,96 @@ def add_central_heat_units(
                 f"{sorted(unknown_certified_units)}"
             )
 
-        ensure_carrier(network, "certified_biomethane")
-        ensure_carrier(network, "swfl_certified_biomethane_supply")
-
-        ensure_bus(
-            network=network,
-            name=certified_bus,
-            carrier="certified_biomethane",
+        ensure_certified_biomethane_supply(
+            network,
+            price=float(certified_cfg["price_eur_per_mwh_hs"]),
             x=x,
             y=y,
         )
 
-        remove_components(
-            network,
-            "Generator",
-            ["swfl_real_certified_biomethane_supply"],
+    # ------------------------------------------------------------------
+    # Optional hydrogen supply (units with base_fuels ["hydrogen"])
+    # ------------------------------------------------------------------
+
+    hydrogen_units = {
+        str(unit.get("name", "")).strip()
+        for unit in boilers
+        if "hydrogen"
+        in {str(f).strip().lower() for f in unit.get("base_fuels", [])}
+    }
+
+    hydrogen_cfg = cfg.get("hydrogen_supply") or {}
+
+    hydrogen_bus = None
+
+    if hydrogen_units:
+
+        if not hydrogen_cfg:
+            raise ValueError(
+                "SWFL boilers with base_fuels 'hydrogen' need "
+                "central_heat_units.hydrogen_supply."
+            )
+
+        # SWFL's own H2 bus. It is connected to the German H2 node after
+        # gas clustering (connect_swfl_hydrogen_supply), because eGon 2035
+        # has no H2 pipelines and the Flensburg H2 node only has 1 MW of
+        # electrolysis plus steam reforming of natural gas.
+        ensure_carrier(network, "swfl_hydrogen")
+
+        hydrogen_bus = SWFL_HYDROGEN_BUS
+
+        ensure_bus(
+            network=network,
+            name=hydrogen_bus,
+            carrier="swfl_hydrogen",
+            x=x,
+            y=y,
         )
 
-        # Supply is unlimited; the fuel Links limit what each unit burns.
-        network.add(
-            "Generator",
-            "swfl_real_certified_biomethane_supply",
-            bus=certified_bus,
-            carrier="swfl_certified_biomethane_supply",
-            p_nom=10000.0,
-            p_nom_extendable=False,
-            marginal_cost=float(certified_cfg["price_eur_per_mwh_hs"]),
-        )
+        h2_mode = str(hydrogen_cfg.get("mode", "fixed_price"))
+
+        if h2_mode in ("fixed_price", "price_series"):
+
+            # Unlimited H2 at a fixed price or an hourly price series, plus
+            # transport; the fuel Links limit the use.
+            ensure_carrier(network, "swfl_hydrogen_supply")
+
+            remove_components(network, "Generator", [SWFL_HYDROGEN_LINK])
+
+            transport = float(
+                hydrogen_cfg.get("transport_cost_eur_per_mwh", 0.0)
+            )
+
+            fixed = (
+                float(hydrogen_cfg["price_eur_per_mwh"])
+                if h2_mode == "fixed_price"
+                else 0.0
+            )
+
+            network.add(
+                "Generator",
+                SWFL_HYDROGEN_LINK,
+                bus=hydrogen_bus,
+                carrier="swfl_hydrogen_supply",
+                p_nom=10000.0,
+                p_nom_extendable=False,
+                marginal_cost=fixed + transport,
+            )
+
+            if h2_mode == "price_series":
+
+                price = hydrogen_price_series(network, hydrogen_cfg)
+
+                network.generators_t.marginal_cost[SWFL_HYDROGEN_LINK] = (
+                    price + transport
+                )
+
+                print(
+                    f"SWFL HYDROGEN: hourly price series x "
+                    f"{float(hydrogen_cfg.get('price_factor', 1.0)):g}: mean "
+                    f"{price.mean():.1f}, median {price.median():.1f}, "
+                    f"max {price.max():.1f} EUR/MWh over the snapshots."
+                )
 
 
     for unit in boilers:
@@ -2746,6 +2951,8 @@ def add_central_heat_units(
                 biomethane_link,
                 raw_biogas_link,
                 hel_link,
+                f"{name}_hydrogen_supply",
+                f"{name}_certified_biomethane_supply",
             ],
         )
 
@@ -2910,6 +3117,21 @@ def add_central_heat_units(
                         0.0,
                     )
                 ),
+            )
+
+
+        # --------------------------------------------------------------
+        # Hydrogen (eGon H2 grid) -> internal boiler fuel bus
+        # --------------------------------------------------------------
+
+        if "hydrogen" in base_fuels:
+
+            add_fuel_supply_link(
+                name=f"{name}_hydrogen_supply",
+                source_bus=hydrogen_bus,
+                target_bus=fuel_bus,
+                p_nom=fuel_input_capacity,
+                carrier="swfl_real_hydrogen_to_boiler",
             )
 
 
@@ -3469,6 +3691,193 @@ def add_central_heat_units(
         f"  HEL backup active:             "
         f"{allow_hel_backup}"
     )
+
+CERTIFIED_BIOMETHANE_BUS = "swfl_real_certified_biomethane_bus"
+
+
+def ensure_certified_biomethane_supply(
+    network,
+    price: float,
+    x: float,
+    y: float,
+) -> str:
+    """Bus and unlimited supply of certified biomethane for SWFL.
+
+    Biomethane bought via the public gas grid with certificates (net-zero
+    case). It is separate from the Biogas.SH biomethane and raw biogas, and
+    the SWFL fossil CO2 cap (natural-gas bus only) counts it as zero.
+    """
+    ensure_carrier(network, "certified_biomethane")
+    ensure_carrier(network, "swfl_certified_biomethane_supply")
+
+    ensure_bus(
+        network=network,
+        name=CERTIFIED_BIOMETHANE_BUS,
+        carrier="certified_biomethane",
+        x=x,
+        y=y,
+    )
+
+    remove_components(
+        network,
+        "Generator",
+        ["swfl_real_certified_biomethane_supply"],
+    )
+
+    # Supply is unlimited; the fuel Links limit what each unit burns.
+    network.add(
+        "Generator",
+        "swfl_real_certified_biomethane_supply",
+        bus=CERTIFIED_BIOMETHANE_BUS,
+        carrier="swfl_certified_biomethane_supply",
+        p_nom=10000.0,
+        p_nom_extendable=False,
+        marginal_cost=float(price),
+    )
+
+    return CERTIFIED_BIOMETHANE_BUS
+
+
+SWFL_HYDROGEN_BUS = "swfl_real_hydrogen_bus"
+
+SWFL_HYDROGEN_LINK = "swfl_real_hydrogen_supply"
+
+
+def hydrogen_price_series(network, cfg: Dict[str, Any]) -> pd.Series:
+    """Hourly H2 price for the snapshots: csv price x price_factor.
+
+    The csv (columns snapshot, price_eur_per_mwh, 8760 hours) is mapped to
+    the snapshots by month, day and hour.
+    """
+    path = Path(str(cfg["csv_path"]))
+    if not path.is_absolute():
+        path = Path(__file__).resolve().parents[1] / path
+
+    data = pd.read_csv(path, parse_dates=["snapshot"])
+    by_hour = pd.Series(
+        data["price_eur_per_mwh"].to_numpy(dtype=float),
+        index=data["snapshot"].dt.strftime("%m-%d %H"),
+    )
+
+    snapshots = network.snapshots
+    if isinstance(snapshots, pd.MultiIndex):
+        snapshots = snapshots.get_level_values(-1)
+
+    keys = pd.DatetimeIndex(snapshots).strftime("%m-%d %H")
+    values = by_hour.reindex(keys).to_numpy()
+
+    if np.isnan(values).any():
+        raise ValueError(
+            f"H2 price series {path}: no price for "
+            f"{int(np.isnan(values).sum())} snapshots."
+        )
+
+    return pd.Series(
+        values * float(cfg.get("price_factor", 1.0)),
+        index=network.snapshots,
+    )
+
+
+def connect_swfl_hydrogen_supply(network, settings: Dict[str, Any]) -> None:
+    """Connect SWFL's H2 bus to the German H2 node. Run after gas clustering.
+
+    eGon 2035 has no H2 pipelines: every H2 node stands alone. The Flensburg
+    node has 1 MW of electrolysis and steam reforming of natural gas only, so
+    the link stands for an H2 core-network connection. SWFL then pays the
+    hourly H2 price of the German node (set by electrolysis) plus the
+    transport cost. The target is hydrogen_supply.bus, or else the German
+    H2_grid bus outside the focus region with the most electrolysis.
+    """
+    if SWFL_HYDROGEN_BUS not in network.buses.index:
+        return
+
+    heat_cfg = (settings or {}).get("central_heat_units") or {}
+    cfg = heat_cfg.get("hydrogen_supply") or {}
+
+    if str(cfg.get("mode", "fixed_price")) != "german_node":
+        return
+
+    buses = network.buses
+    links = network.links
+
+    target = cfg.get("bus")
+
+    if target in (None, ""):
+
+        h2 = buses.index[
+            (buses["carrier"].astype(str) == "H2_grid")
+            & (buses["country"].astype(str) == "DE")
+        ].astype(str)
+
+        electrolysis = links[links["carrier"].astype(str) == "power_to_H2"]
+        focus_nodes = set(
+            electrolysis.loc[
+                electrolysis["bus0"].astype(str).str.startswith("focus_"),
+                "bus1",
+            ].astype(str)
+        )
+
+        candidates = [b for b in h2 if b not in focus_nodes]
+
+        if not candidates:
+            raise ValueError(
+                "No German H2_grid bus outside the focus region found for "
+                "the SWFL hydrogen supply."
+            )
+
+        size = {
+            b: float(
+                electrolysis.loc[
+                    electrolysis["bus1"].astype(str) == b,
+                    ["p_nom", "p_nom_max"],
+                ]
+                .replace(float("inf"), 1e9)
+                .max(axis=1)
+                .sum()
+            )
+            for b in candidates
+        }
+
+        target = max(candidates, key=lambda b: size[b])
+
+    target = str(target)
+
+    if target not in buses.index.astype(str):
+        raise ValueError(f"SWFL hydrogen target bus {target!r} does not exist.")
+
+    fuel_links = links.index[
+        links["bus0"].astype(str) == SWFL_HYDROGEN_BUS
+    ]
+
+    p_nom = cfg.get("link_p_nom_mw")
+    p_nom = (
+        float(p_nom)
+        if p_nom not in (None, "")
+        else float(links.loc[fuel_links, "p_nom"].sum())
+    )
+
+    ensure_carrier(network, "swfl_hydrogen_supply")
+    remove_components(network, "Link", [SWFL_HYDROGEN_LINK])
+
+    network.add(
+        "Link",
+        SWFL_HYDROGEN_LINK,
+        bus0=target,
+        bus1=SWFL_HYDROGEN_BUS,
+        carrier="swfl_hydrogen_supply",
+        p_nom=p_nom,
+        p_nom_extendable=False,
+        efficiency=1.0,
+        marginal_cost=float(cfg.get("transport_cost_eur_per_mwh", 0.0)),
+        capital_cost=0.0,
+    )
+
+    print(
+        f"SWFL HYDROGEN: {SWFL_HYDROGEN_LINK} from H2 node {target} "
+        f"({p_nom:.1f} MW, transport "
+        f"{float(cfg.get('transport_cost_eur_per_mwh', 0.0)):.2f} EUR/MWh)."
+    )
+
 
 def add_reserve_gas_boiler(network, cfg: Dict[str, Any], gas_bus: str, heat_bus: str) -> None:
     name = str(cfg.get("name", "swfl_real_reserve_gas_boiler"))

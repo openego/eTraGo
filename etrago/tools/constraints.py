@@ -4484,10 +4484,13 @@ def _biogas_sh_swfl_co2_cap_linopy(self, network, snapshots):
     gas_links = links.index[links.bus0 == arg["gas_bus"]]
 
     if len(gas_links) == 0:
-        raise ValueError(
+        # E.g. K12/K13 on hydrogen and the reserve boiler on certified
+        # biomethane: SWFL burns no natural gas, so there is nothing to cap.
+        logger.info(
             f"biogas_sh_swfl_co2_cap: no Link draws from the natural-gas "
-            f"bus {arg['gas_bus']!r}."
+            f"bus {arg['gas_bus']!r}; SWFL burns no fossil gas, cap skipped."
         )
+        return
 
     weights = network.snapshot_weightings.generators
     hours = float(weights.loc[snapshots].sum())

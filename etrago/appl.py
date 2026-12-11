@@ -66,6 +66,7 @@ if "READTHEDOCS" not in os.environ:
 
     from etrago.tools.swfl_real_system import (
         apply_swfl_real_system,
+        connect_swfl_hydrogen_supply,
         purge_legacy_swfl_heat_pumps,
         remove_known_legacy_swfl_heat_pump_before_clustering,
     )
@@ -1898,6 +1899,13 @@ def run_etrago(args, json_path):
 
 
     etrago.spatial_clustering_gas()
+
+    # K12/K13 on H2: link SWFL's H2 bus to the German H2 node.
+    if swfl_active:
+        connect_swfl_hydrogen_supply(
+            etrago.network,
+            args.get("swfl_real_system", {}),
+        )
 
 
     apply_biogas_sh_transport_route(
