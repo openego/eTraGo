@@ -915,6 +915,31 @@ def _export_focus_buses(
     os.makedirs(export_path, exist_ok=True)
     focus_buses.to_csv(os.path.join(export_path, filename))
 
+
+def partition_keys(zone_table, focus_ids=None):
+    """Return the partition key of every bus.
+
+    Parameters
+    ----------
+    zone_table : pandas.DataFrame
+        Zone id per bus (index) and configuration (columns).
+    focus_ids : pandas.Index, optional
+        Buses inside the focus region.
+
+    Returns
+    -------
+    pandas.Series
+        Tuple of zone ids per bus, with an in-focus flag as last element
+        when focus_ids is given.
+    """
+    columns = [zone_table[col] for col in zone_table.columns]
+    if focus_ids is not None:
+        columns.append(
+            pd.Series(zone_table.index.isin(focus_ids), index=zone_table.index)
+        )
+    return pd.Series(list(zip(*columns)), index=zone_table.index, dtype=object)
+
+
 def _allocate_component_clusters(components, weight, n_clusters):
     """Allocate an exact cluster budget across connected components."""
     n_clusters = int(n_clusters)
@@ -974,6 +999,244 @@ def _allocate_component_clusters(components, weight, n_clusters):
     return allocation
 
 
+# Default of island_min_share for zone-aware clustering and the island
+# rule in exact focus clustering.
+ISLAND_MIN_SHARE = 0.25
+
+
+def _split_islands(components, weight, n_clusters, island_min_share):
+    """Split components into kept components and islands.
+
+    A component is an island if its weight is below island_min_share
+    times the mean cluster weight (total weight / n_clusters). The
+    heaviest component is always kept. If more components are kept than
+    there are clusters, the lightest kept ones (the later one on equal
+    weight) become islands until they fit.
+
+    Parameters
+    ----------
+    components : list of pandas.Index
+        Bus ids per component.
+    weight : pandas.Series
+        Weight per bus; missing or non-positive weights count as 1.
+    n_clusters : int
+        Cluster budget of the components.
+    island_min_share : float
+        Share of the mean cluster weight below which a component is an
+        island.
+
+    Returns
+    -------
+    kept : list of pandas.Index
+        Components that get a cluster budget, in input order.
+    islands : list of pandas.Index
+        Remaining components, in input order.
+    """
+    # Same component mass as in _allocate_component_clusters().
+    masses = []
+    for component in components:
+        mass = float(
+            pd.to_numeric(weight.reindex(component), errors="coerce")
+            .fillna(1)
+            .clip(lower=1)
+            .sum()
+        )
+        masses.append(
+            mass if np.isfinite(mass) and mass > 0 else len(component)
+        )
+
+    threshold = island_min_share * sum(masses) / int(n_clusters)
+    heaviest = masses.index(max(masses))
+
+    is_kept = [
+        index == heaviest or mass >= threshold
+        for index, mass in enumerate(masses)
+    ]
+    # Demote the lightest kept components until they fit the budget.
+    while sum(is_kept) > int(n_clusters):
+        lightest = min(
+            (i for i, keep in enumerate(is_kept) if keep and i != heaviest),
+            key=lambda i: (masses[i], -i),
+        )
+        is_kept[lightest] = False
+
+    kept = [c for c, keep in zip(components, is_kept) if keep]
+    islands = [c for c, keep in zip(components, is_kept) if not keep]
+    return kept, islands
+
+
+def _with_dc_capacity(connections, links):
+    """Fill the capacity of DC links in a table of connections.
+
+    The DC links appended by preprocessing() (index "DC_<link id>") take
+    p_nom of their link as s_nom where s_nom is missing. Other rows are
+    unchanged.
+
+    Parameters
+    ----------
+    connections : pandas.DataFrame
+        Lines and DC links with bus0, bus1 and s_nom.
+    links : pandas.DataFrame
+        Links of the network with p_nom.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Copy of connections.
+    """
+    result = connections.copy()
+    dc_index = result.index[result.index.astype(str).str.startswith("DC_")]
+    p_nom = pd.Series(links["p_nom"].values, index=links.index.astype(str))
+    capacity = p_nom.reindex(dc_index.astype(str).str[len("DC_") :])
+    missing = result.loc[dc_index, "s_nom"].isna().values
+    result.loc[dc_index[missing], "s_nom"] = capacity.values[missing]
+    return result
+
+
+def _attach_islands(
+    busmap,
+    islands,
+    connections,
+    buses,
+    medoid_idx,
+    partition_of,
+    prefer_own_partition=False,
+):
+    """Assign each island as a whole to an existing cluster.
+
+    The island goes to the cluster that receives the largest summed
+    s_nom over lines from the island; ties go to the smaller numeric
+    label. Islands wired only to other islands follow in further rounds.
+    Islands without any line go to the nearest medoid (Euclidean on
+    x/y) of their own partition, or of all partitions if theirs has
+    none. If a round attaches nothing (islands wired only among
+    themselves), the first remaining island goes to the nearest medoid,
+    measured from the mean x/y of its buses, and the rounds continue.
+
+    Parameters
+    ----------
+    busmap : pandas.Series
+        Cluster label per bus of the kept components.
+    islands : list of pandas.Index
+        Bus ids per island.
+    connections : pandas.DataFrame
+        Lines with bus0, bus1 and s_nom.
+    buses : pandas.DataFrame
+        Buses with x and y.
+    medoid_idx : pandas.Series
+        Medoid bus per cluster label.
+    partition_of : pandas.Series
+        Partition key per bus.
+    prefer_own_partition : bool, default False
+        If True, only lines to buses of the island's own partition count
+        as long as there are any.
+
+    Returns
+    -------
+    pandas.Series
+        Extended busmap; existing entries are unchanged.
+    """
+    busmap = busmap.copy()
+    remaining = list(islands)
+
+    while remaining:
+        assigned = busmap.copy()
+        still_open = []
+        for island in remaining:
+            from_island = connections.bus0.isin(island)
+            to_island = connections.bus1.isin(island)
+            # Lines from the island to buses assigned before this round.
+            outward = pd.concat(
+                [
+                    pd.DataFrame(
+                        {
+                            "target": connections.bus1[from_island],
+                            "s_nom": connections.s_nom[from_island],
+                        }
+                    ),
+                    pd.DataFrame(
+                        {
+                            "target": connections.bus0[to_island],
+                            "s_nom": connections.s_nom[to_island],
+                        }
+                    ),
+                ]
+            )
+            outward = outward[outward.target.isin(assigned.index)]
+            if prefer_own_partition:
+                island_partition = partition_of[island[0]]
+                own = outward.target.map(partition_of) == island_partition
+                if own.any():
+                    outward = outward[own]
+            if outward.empty:
+                still_open.append(island)
+                continue
+            capacity = outward.groupby(
+                outward.target.map(assigned)
+            ).s_nom.sum()
+            label = min(
+                capacity.index,
+                key=lambda lab: (-capacity[lab], int(lab)),
+            )
+            busmap = pd.concat(
+                [busmap, pd.Series(label, index=island, name=busmap.name)]
+            )
+
+        if len(still_open) == len(remaining):
+            island = still_open.pop(0)
+            label = _nearest_medoid_label(
+                island, buses, medoid_idx, partition_of
+            )
+            busmap = pd.concat(
+                [busmap, pd.Series(label, index=island, name=busmap.name)]
+            )
+        remaining = still_open
+
+    return busmap
+
+
+def _nearest_medoid_label(island, buses, medoid_idx, partition_of):
+    """Return the label of the medoid nearest to an island.
+
+    Distance is Euclidean on x/y from the mean position of the island's
+    buses. Medoids in the island's own partition are preferred; ties go
+    to the smaller numeric label.
+
+    Parameters
+    ----------
+    island : pandas.Index
+        Bus ids of the island.
+    buses : pandas.DataFrame
+        Buses with x and y.
+    medoid_idx : pandas.Series
+        Medoid bus per cluster label.
+    partition_of : pandas.Series
+        Partition key per bus.
+
+    Returns
+    -------
+    str
+        Cluster label.
+    """
+    own = partition_of[island[0]]
+    candidates = medoid_idx[
+        [partition_of.get(medoid) == own for medoid in medoid_idx]
+    ]
+    if candidates.empty:
+        candidates = medoid_idx
+    centre_x = buses.loc[island, "x"].mean()
+    centre_y = buses.loc[island, "y"].mean()
+    distance = np.hypot(
+        buses.loc[candidates.values, "x"].values - centre_x,
+        buses.loc[candidates.values, "y"].values - centre_y,
+    )
+    nearest = min(
+        range(len(candidates)),
+        key=lambda i: (distance[i], int(candidates.index[i])),
+    )
+    return str(candidates.index[nearest])
+
+
 def _cluster_partition_kmedoids(
     etrago,
     buses,
@@ -982,8 +1245,46 @@ def _cluster_partition_kmedoids(
     n_clusters,
     label_offset,
     partition_name,
+    island_min_share=None,
 ):
-    """Cluster one region with an exact cluster budget."""
+    """Cluster one region with an exact cluster budget.
+
+    The region is split into connected components, each clustered
+    with kmedoids_dijkstra_clustering(). With island_min_share,
+    components below the island threshold of _split_islands() get no
+    cluster budget. They are left out of the busmap and returned as a
+    third element.
+
+    Parameters
+    ----------
+    etrago : Etrago
+        eTraGo object, passed on to kmedoids_dijkstra_clustering().
+    buses : pandas.DataFrame
+        Buses of the region.
+    connections : pandas.DataFrame
+        Lines with bus0 and bus1; only lines inside the region are
+        used.
+    weight : pandas.Series
+        Weight per bus.
+    n_clusters : int
+        Exact number of clusters for the region.
+    label_offset : int
+        First cluster label; labels are numbered consecutively.
+    partition_name : str
+        Name of the region in error messages.
+    island_min_share : float, optional
+        Island threshold, see _split_islands(). None keeps every
+        component.
+
+    Returns
+    -------
+    busmap : pandas.Series
+        Cluster label per bus, without island buses.
+    medoid_idx : pandas.Series
+        Medoid bus per cluster label.
+    islands : list of pandas.Index
+        Buses of each island; returned only with island_min_share.
+    """
     if buses.empty:
         raise ValueError(
             f"The {partition_name} partition contains no buses."
@@ -1018,6 +1319,19 @@ def _cluster_partition_kmedoids(
     components.sort(
         key=lambda component: min(map(str, component))
     )
+
+    islands = []
+    if island_min_share is not None:
+        components, islands = _split_islands(
+            components, weight, n_clusters, island_min_share
+        )
+        n_kept = sum(len(component) for component in components)
+        if n_kept < int(n_clusters):
+            raise ValueError(
+                f"The {partition_name} partition keeps {n_kept} buses "
+                f"after the island rule, fewer than its {n_clusters} "
+                "clusters; lower island_min_share or the cluster budget."
+            )
 
     allocation = _allocate_component_clusters(
         components,
@@ -1115,9 +1429,10 @@ def _cluster_partition_kmedoids(
     medoid_idx = pd.concat(medoids)
 
     # Ensure that every source bus occurs exactly once.
+    n_island_buses = sum(len(island) for island in islands)
     if (
         busmap.index.duplicated().any()
-        or len(busmap) != len(buses)
+        or len(busmap) != len(buses) - n_island_buses
     ):
         raise RuntimeError(
             f"The {partition_name} busmap is incomplete "
@@ -1132,7 +1447,10 @@ def _cluster_partition_kmedoids(
             f"{n_clusters}."
         )
 
-    return busmap, medoid_idx
+    if island_min_share is None:
+        return busmap, medoid_idx
+    return busmap, medoid_idx, islands
+
 
 def _first_free_numeric_cluster_label(etrago):
     """Return a label above every existing numeric bus identifier."""
@@ -1162,6 +1480,7 @@ def exact_focus_kmedoids_clustering(
     n_clusters_focus,
     connection_component="lines",
     export_filename="buses_within_focus.csv",
+    island_min_share=None,
 ):
     """Cluster the focus and outside-focus regions separately.
 
@@ -1172,6 +1491,11 @@ def exact_focus_kmedoids_clustering(
         clusters.
     n_clusters_focus
         Exact number of clusters inside the focus region.
+    island_min_share
+        Optional island rule: components below the
+        threshold of _split_islands() get no cluster of their own and
+        are attached with _attach_islands(). None keeps the previous
+        behaviour.
     """
     if isinstance(n_clusters_focus, bool):
         raise ValueError(
@@ -1263,31 +1587,55 @@ def exact_focus_kmedoids_clustering(
         label_offset,
     )
 
+    island_rule = {}
+    if island_min_share is not None:
+        island_rule = {"island_min_share": island_min_share}
+
     # Cluster Schleswig-Holstein.
-    focus_busmap, focus_medoids = (
-        _cluster_partition_kmedoids(
-            etrago,
-            focus_buses,
-            connections,
-            weight,
-            n_clusters_focus,
-            label_offset=label_offset,
-            partition_name="focus",
-        )
+    focus_result = _cluster_partition_kmedoids(
+        etrago,
+        focus_buses,
+        connections,
+        weight,
+        n_clusters_focus,
+        label_offset=label_offset,
+        partition_name="focus",
+        **island_rule,
     )
 
     # Cluster the rest of Germany.
-    outside_busmap, outside_medoids = (
-        _cluster_partition_kmedoids(
-            etrago,
-            outside_buses,
-            connections,
-            weight,
-            n_clusters_outside,
-            label_offset=label_offset + n_clusters_focus,
-            partition_name="outside-focus",
-        )
+    outside_result = _cluster_partition_kmedoids(
+        etrago,
+        outside_buses,
+        connections,
+        weight,
+        n_clusters_outside,
+        label_offset=label_offset + n_clusters_focus,
+        partition_name="outside-focus",
+        **island_rule,
     )
+
+    focus_busmap, focus_medoids = focus_result[:2]
+    outside_busmap, outside_medoids = outside_result[:2]
+
+    if island_min_share is not None:
+        # Attach the islands of both regions; an island may follow its
+        # lines across the focus border.
+        region_of = pd.Series(
+            "outside", index=selected_network.buses.index, dtype=object
+        )
+        region_of[focus_ids] = "focus"
+        attached = _attach_islands(
+            pd.concat([focus_busmap, outside_busmap]),
+            focus_result[2] + outside_result[2],
+            connections,
+            selected_network.buses,
+            pd.concat([focus_medoids, outside_medoids]),
+            region_of,
+            prefer_own_partition=True,
+        )
+        focus_busmap = attached[attached.index.isin(focus_ids)]
+        outside_busmap = attached[~attached.index.isin(focus_ids)]
 
     # Export the focus-region busmap for verification.
     export_path = etrago.args.get("export_results_path")
@@ -1324,6 +1672,308 @@ def exact_focus_kmedoids_clustering(
     )
 
     return busmap, medoid_idx
+
+
+def _connected_components(bus_ids, connections):
+    """Return the connected components of buses over internal lines.
+
+    Components are sorted as in _cluster_partition_kmedoids().
+
+    Parameters
+    ----------
+    bus_ids : pandas.Index
+        Buses to split.
+    connections : pandas.DataFrame
+        Lines with bus0 and bus1; only lines with both ends in bus_ids
+        count.
+
+    Returns
+    -------
+    list of pandas.Index
+        Bus ids per component.
+    """
+    graph = nx.Graph()
+    graph.add_nodes_from(bus_ids)
+    internal = connections[
+        connections.bus0.isin(bus_ids) & connections.bus1.isin(bus_ids)
+    ]
+    graph.add_edges_from(
+        internal[["bus0", "bus1"]].itertuples(index=False, name=None)
+    )
+    components = [
+        pd.Index(sorted(component, key=str))
+        for component in nx.connected_components(graph)
+    ]
+    components.sort(key=lambda component: min(map(str, component)))
+    return components
+
+
+def _focus_budget(n_clusters, n_clusters_focus, n_focus, n_outside):
+    """Validate n_clusters_focus like exact_focus_kmedoids_clustering().
+
+    Parameters
+    ----------
+    n_clusters : int
+        Number of German AC clusters.
+    n_clusters_focus : int
+        Number of clusters inside the focus region.
+    n_focus : int
+        Number of buses inside the focus region.
+    n_outside : int
+        Number of buses outside the focus region.
+
+    Returns
+    -------
+    n_clusters_focus : int
+    n_clusters_outside : int
+    """
+    if isinstance(n_clusters_focus, bool):
+        raise ValueError("n_clusters_focus must be an integer, not a boolean.")
+    try:
+        converted = int(n_clusters_focus)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("n_clusters_focus must be an integer.") from exc
+    if converted != n_clusters_focus:
+        raise ValueError("n_clusters_focus must be an integer.")
+
+    n_clusters_outside = int(n_clusters) - converted
+    if converted < 1:
+        raise ValueError("n_clusters_focus must be at least 1.")
+    if n_clusters_outside < 1:
+        raise ValueError(
+            "n_clusters_focus must be smaller than the German "
+            "cluster budget remaining after foreign-country "
+            "clusters are reserved."
+        )
+    if converted > n_focus:
+        raise ValueError(
+            f"n_clusters_focus={converted} exceeds the "
+            f"{n_focus} focus buses."
+        )
+    if n_clusters_outside > n_outside:
+        raise ValueError(
+            f"The outside-focus budget {n_clusters_outside} "
+            f"exceeds the {n_outside} outside-focus buses."
+        )
+    return converted, n_clusters_outside
+
+
+def zone_aware_kmedoids_clustering(
+    etrago,
+    selected_network,
+    weight,
+    n_clusters,
+    zone_table,
+    focus_ids=None,
+    n_clusters_focus=None,
+    island_min_share=ISLAND_MIN_SHARE,
+    connection_component="lines",
+    label_offset=None,
+):
+    """Cluster each zone partition separately and attach islands.
+
+    Parameters
+    ----------
+    etrago : Etrago
+        An instance of the Etrago class.
+    selected_network : pypsa.Network
+        Electricity network to be clustered.
+    weight : pandas.Series
+        Weight per bus.
+    n_clusters : int
+        Number of clusters.
+    zone_table : pandas.DataFrame
+        Zone id per bus and configuration; every bus needs a zone.
+    focus_ids : pandas.Index, optional
+        Buses inside the focus region. With focus_ids, the focus region
+        and the rest are clustered with separate budgets.
+    n_clusters_focus : int, optional
+        Number of clusters inside the focus region.
+    island_min_share : float, default ISLAND_MIN_SHARE
+        Share of the mean cluster weight below which a component or a
+        partition is an island.
+    connection_component : str, default "lines"
+        Network component used as connections.
+    label_offset : int, optional
+        First cluster label; by default the first free numeric label.
+
+    Returns
+    -------
+    busmap : pandas.Series
+        Cluster label per bus.
+    medoid_idx : pandas.Series
+        Medoid bus per cluster label.
+    bus_info : pandas.DataFrame
+        Zone per configuration, partition key and "island" flag per bus.
+    """
+    buses = selected_network.buses
+    connections = getattr(selected_network, connection_component)
+
+    zone_table = zone_table.reindex(buses.index)
+    if zone_table.isna().any().any():
+        missing = zone_table.index[zone_table.isna().any(axis=1)]
+        raise ValueError(
+            f"{len(missing)} buses have no market zone, e.g. "
+            f"{list(missing[:5])}."
+        )
+
+    keys = partition_keys(zone_table, focus_ids)
+
+    # Budget stages: focus and outside-focus, or all buses at once.
+    if focus_ids is None:
+        stages = [(keys.index, int(n_clusters))]
+    else:
+        in_focus = keys.map(lambda key: key[-1])
+        n_focus, n_outside = _focus_budget(
+            n_clusters,
+            n_clusters_focus,
+            int(in_focus.sum()),
+            int((~in_focus).sum()),
+        )
+        stages = [
+            (keys.index[in_focus], n_focus),
+            (keys.index[~in_focus], n_outside),
+        ]
+
+    if label_offset is None:
+        label_offset = _first_free_numeric_cluster_label(etrago)
+    next_label = int(label_offset)
+
+    busmaps, medoids, islands = [], [], []
+    for stage_ids, stage_budget in stages:
+        stage_keys = keys[stage_ids]
+        partitions = [
+            stage_keys.index[stage_keys == key]
+            for key in sorted(stage_keys.unique())
+        ]
+        kept, small = _split_islands(
+            partitions, weight, stage_budget, island_min_share
+        )
+        # Partitions below the threshold become islands, one per
+        # component.
+        for partition in small:
+            islands.extend(_connected_components(partition, connections))
+
+        allocation = _allocate_component_clusters(kept, weight, stage_budget)
+        for partition, budget in zip(kept, allocation):
+            busmap, medoid_idx, partition_islands = (
+                _cluster_partition_kmedoids(
+                    etrago,
+                    buses.loc[partition],
+                    connections,
+                    weight,
+                    budget,
+                    label_offset=next_label,
+                    partition_name=f"zone partition {keys[partition[0]]}",
+                    island_min_share=island_min_share,
+                )
+            )
+            busmaps.append(busmap)
+            medoids.append(medoid_idx)
+            islands.extend(partition_islands)
+            next_label += budget
+
+    busmap = pd.concat(busmaps)
+    medoid_idx = pd.concat(medoids)
+    busmap = _attach_islands(
+        busmap, islands, connections, buses, medoid_idx, keys
+    )
+    busmap.index.name = "bus_id"
+
+    island_buses = pd.Index([bus for island in islands for bus in island])
+    bus_info = zone_table.copy()
+    bus_info["partition"] = keys
+    bus_info["island"] = bus_info.index.isin(island_buses)
+
+    logger.info(
+        "Zone-aware clustering: %s partitions, %s clusters, %s island "
+        "buses attached.",
+        keys.nunique(),
+        busmap.nunique(),
+        len(island_buses),
+    )
+
+    return busmap, medoid_idx, bus_info
+
+
+def cluster_zones_from_members(busmap, zone_table, weight):
+    """Return the zone of every cluster per configuration.
+
+    A cluster takes the zone with the largest summed member weight; ties
+    go to the smaller zone id.
+
+    Parameters
+    ----------
+    busmap : pandas.Series
+        Cluster label per bus.
+    zone_table : pandas.DataFrame
+        Zone id per bus and configuration.
+    weight : pandas.Series
+        Weight per bus; missing or non-positive weights count as 1.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Zone id per cluster label (index) and configuration (columns).
+    """
+    # Same member weights as in _allocate_component_clusters().
+    member_weight = (
+        pd.to_numeric(weight.reindex(busmap.index), errors="coerce")
+        .fillna(1)
+        .clip(lower=1)
+    )
+    cluster_zones = {}
+    for config in zone_table.columns:
+        sums = (
+            pd.DataFrame(
+                {
+                    "cluster": busmap.values,
+                    "zone": zone_table[config].reindex(busmap.index).values,
+                    "weight": member_weight.values,
+                }
+            )
+            .groupby(["cluster", "zone"])["weight"]
+            .sum()
+            .reset_index()
+            .sort_values(
+                ["cluster", "weight", "zone"], ascending=[True, False, True]
+            )
+        )
+        cluster_zones[config] = sums.drop_duplicates("cluster").set_index(
+            "cluster"
+        )["zone"]
+    result = pd.DataFrame(cluster_zones)
+    result.index.name = "cluster"
+    return result
+
+
+def check_zones_have_clusters(cluster_zones, zone_table):
+    """Raise if a market zone got no cluster.
+
+    A zone without a cluster is lost in the market model; this happens
+    if all its buses became islands attached to other zones.
+
+    Parameters
+    ----------
+    cluster_zones : pandas.DataFrame
+        Zone per cluster and configuration.
+    zone_table : pandas.DataFrame
+        Zone per bus and configuration.
+
+    Returns
+    -------
+    None
+    """
+    for config in zone_table.columns:
+        missing = set(zone_table[config].unique()) - set(
+            cluster_zones[config].unique()
+        )
+        if missing:
+            raise ValueError(
+                f"Zones {sorted(missing)} of {config} got no cluster in "
+                "zone-aware clustering; lower island_min_share."
+            )
+
 
 def split_focus_buses_from_clustering(
     etrago,

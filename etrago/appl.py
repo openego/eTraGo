@@ -184,6 +184,15 @@ args = {
             "cluster_within_focus": True,  # Enable clustering inside focus region
             "n_clusters_focus": 25,  # Exact number of AC clusters inside focus region.
             "n_clusters": 100,   # Total final AC-cluster target, including foreign clusters.
+            # False, 'config' or 'overlay': cluster within market-zone
+            # partitions (kmedoids-dijkstra, per_country only)
+            "zone_aware": False,
+            "zone_aware_configs": ["DE2", "DE3", "DE4", "DE5"],  # for overlay
+            # islands below this share of the mean cluster weight are
+            # attached to a neighbouring cluster
+            "island_min_share": 0.25,
+            # island rule in exact focus clustering without zones
+            "island_rule_in_focus": False,
         },
         "gas_grids": {
             "active": True,  # choose if clustering is activated
