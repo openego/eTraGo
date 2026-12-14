@@ -121,6 +121,31 @@ esac
 #              the buffer ring count as focus only if they are German
 FOCUS_BUFFER_KM="${FOCUS_BUFFER_KM:-30}"
 
+# ZONE_AWARE: cluster the AC grid within the bidding zones
+#              (needs kmedoids-dijkstra and per_country)
+#              "config"  = zones of the run's own configuration (not for
+#                          status_quo); run names get the tag "_zaware"
+#              "overlay" = overlay of DE2-DE5, same clustering for every
+#                          configuration; run names get the tag "_zoverlay"
+#              "false"   = clustering without zones
+ZONE_AWARE="${ZONE_AWARE:-config}"
+case "${ZONE_AWARE,,}" in
+    config) ZONE_AWARE="config"; ZONE_AWARE_TAG="_zaware" ;;
+    overlay) ZONE_AWARE="overlay"; ZONE_AWARE_TAG="_zoverlay" ;;
+    false) ZONE_AWARE="false"; ZONE_AWARE_TAG="" ;;
+    *) echo "ERROR: ZONE_AWARE must be config, overlay or false, found '$ZONE_AWARE'."; exit 1 ;;
+esac
+
+# Check all zones before the first run starts
+if [ "$ZONE_AWARE" = "config" ]; then
+    for ZONE in "${ZONES[@]}"; do
+        if [ "$ZONE" = "status_quo" ]; then
+            echo "ERROR: ZONE_AWARE=config does not work for status_quo; use ZONE_AWARE=overlay or false."
+            exit 1
+        fi
+    done
+fi
+
 # Preserve the original configuration
 CONFIG_BACKUP="$(mktemp)"
 cp "$CONFIG" "$CONFIG_BACKUP"
@@ -140,7 +165,7 @@ for ZONE in "${ZONES[@]}"; do
     echo "Starting run for ${ZONE}"
     echo "=========================================="
 
-    RUN_NAME="${ZONE}_ac${AC_CLUSTERS}_focus${FOCUS_CLUSTERS}_s${SNAPSHOTS}${ZONE_TAG}_$(date +%Y%m%d_%H%M%S)"
+    RUN_NAME="${ZONE}_ac${AC_CLUSTERS}_focus${FOCUS_CLUSTERS}_s${SNAPSHOTS}${ZONE_TAG}${ZONE_AWARE_TAG}_$(date +%Y%m%d_%H%M%S)"
     RUN_DIR="results_${RUN_NAME}"
 
     if [ -e "$RUN_DIR" ]; then
@@ -173,6 +198,7 @@ for ZONE in "${ZONES[@]}"; do
     H2_RETROFIT_COST="$H2_RETROFIT_COST" \
     ZONE_SHAPES="$ZONE_SHAPES" \
     FOCUS_BUFFER_KM="$FOCUS_BUFFER_KM" \
+    ZONE_AWARE="$ZONE_AWARE" \
     CONFIG="$CONFIG" \
     python - <<'PY'
 import json
@@ -303,6 +329,20 @@ focus_clusters = int(os.environ["FOCUS_CLUSTERS"])
 electricity["cluster_within_focus"] = True
 electricity["n_clusters_focus"] = focus_clusters
 electricity["n_clusters"] = int(os.environ["AC_CLUSTERS"])
+
+# Zone-aware clustering (checked here so a wrong setting fails before the run)
+zone_aware = os.environ["ZONE_AWARE"]
+electricity["zone_aware"] = False if zone_aware == "false" else zone_aware
+if electricity["zone_aware"]:
+    if cluster_method.get("algorithm") != "kmedoids-dijkstra":
+        raise SystemExit(
+            "ERROR: ZONE_AWARE needs algorithm 'kmedoids-dijkstra', "
+            f"found {cluster_method.get('algorithm')!r}."
+        )
+    if cluster_method.get("per_country") is not True:
+        raise SystemExit("ERROR: ZONE_AWARE needs per_country = true.")
+    if zone_aware == "config" and zone == "status_quo":
+        raise SystemExit("ERROR: ZONE_AWARE=config does not work for status_quo.")
 if "gas_grids" in clustering:
     clustering["gas_grids"]["cluster_within_focus"] = False
 
@@ -405,6 +445,8 @@ print("  skip_snapshots:", args["skip_snapshots"])
 print("  focus districts:", len(focus_region))
 print("  focus_buffer_km:", cluster_method.get("focus_buffer_km", 0))
 print("  cluster_within_focus:", cluster_within_focus)
+print("  zone_aware:", electricity["zone_aware"])
+print("  island_min_share:", electricity.get("island_min_share", "default (0.25)"))
 print("  load_shedding:", args["load_shedding"])
 print("  solver:", args["solver"])
 print("  solver options:")
