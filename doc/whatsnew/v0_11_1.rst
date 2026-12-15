@@ -1,0 +1,11 @@
+Release 0.11.1 (December 15, 2026)
++++++++++++++++++++++
+
+Added features
+--------------
+
+* Added token-based authentication for accessing the Open Energy Platform (OEP)
+* Improved desaggregation functionality and fixed related bugs
+* Enabled the combination of market optimization, desaggregation, and post-LOPF power flow calculations
+* Implemented various minor bug fixes and stability improvements
+

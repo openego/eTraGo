@@ -34,14 +34,14 @@ setup(
     "Center for Sustainable Energy Systems Flensburg, "
     "DLR - Institute of Networked Energy Systems",
     author_email="",
-    description="electric transmission grid optimization",
+    description="electric Transmission Grid optimization",
     long_description="{}".format(
         re.compile("^.. start-badges.*^.. end-header", re.M | re.S).sub(
             "", read("README.rst")
         )
     ),
     long_description_content_type="text/x-rst",
-    version="0.11.0",
+    version="0.11.1",
     url="https://github.com/openego/eTraGo",
     license="GNU Affero General Public License Version 3 (AGPL-3.0)",
     packages=find_packages(),
