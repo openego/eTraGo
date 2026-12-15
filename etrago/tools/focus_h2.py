@@ -108,7 +108,10 @@ def connect_focus_h2(self):
                    the same location). Capacity up to
                    h2_retrofit_capacity_share x CH4 pipeline capacity, cost
                    h2_retrofit_capital_cost per km. The CH4 pipeline keeps its
-                   capacity (no coupling of both).
+                   capacity (no coupling of both). With
+                   h2_retrofit_scope = "DE" every German CH4 pipeline gets an
+                   H2 link (simple stand-in for a German H2 grid); pipelines
+                   with a foreign end are skipped.
         "nearest"  (or True) one new pipeline from every focus H2_grid bus to
                    the nearest German H2_grid bus outside the focus region,
                    unlimited, cost h2_pipeline_capital_cost per km.
@@ -184,10 +187,14 @@ def connect_focus_h2(self):
             i: h2_by_xy.get((round(r.x, 6), round(r.y, 6)))
             for i, r in buses[buses.carrier == "CH4"].iterrows()
         }
-        pipes = n.links[
-            (n.links.carrier == "CH4")
-            & (n.links.bus0.map(in_focus) | n.links.bus1.map(in_focus))
-        ]
+        pipes = n.links[n.links.carrier == "CH4"]
+        scope = settings.get("h2_retrofit_scope", "focus")
+        if scope == "focus":
+            pipes = pipes[pipes.bus0.map(in_focus) | pipes.bus1.map(in_focus)]
+        elif scope != "DE":
+            raise ValueError(
+                f"h2_retrofit_scope must be 'focus' or 'DE', found {scope!r}"
+            )
         skipped = 0
         for _, p in pipes.iterrows():
             a, b = ch4_to_h2.get(p.bus0), ch4_to_h2.get(p.bus1)
@@ -197,10 +204,12 @@ def connect_focus_h2(self):
             rows.append((a, b, RETROFIT_CARRIER, dist(a, b),
                          share * float(p.p_nom), cost))
         logger.info(
-            "connect_focus_h2 'retrofit': %s CH4 pipelines touch the focus "
-            "region, %s become H2 links (%s skipped: no H2 bus at an end), "
-            "capacity up to %.0f %% of the CH4 pipeline, %.1f EUR/MW/km/a",
-            len(pipes), len(pipes) - skipped, skipped, 100 * share, cost,
+            "connect_focus_h2 'retrofit' (scope %s): %s CH4 pipelines "
+            "selected, %s become H2 links (%s skipped: no German H2 bus at an "
+            "end), capacity up to %.0f %% of the CH4 pipeline, "
+            "%.1f EUR/MW/km/a",
+            scope, len(pipes), len(pipes) - skipped, skipped, 100 * share,
+            cost,
         )
     else:
         if outside.empty:

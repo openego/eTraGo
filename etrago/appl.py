@@ -85,6 +85,9 @@ args = {
             # focus H2 bus in both modes
             "connect_focus_h2": False,
             "connect_focus_saltcaverns": True,
+            # Retrofit scope: "focus" (CH4 pipelines touching the focus
+            # region) or "DE" (all German CH4 pipelines, simple H2 grid)
+            "h2_retrofit_scope": "focus",
             # Retrofit: max. H2 capacity as share of the CH4 pipeline capacity
             # and annualised cost [EUR/MW/km/a] (assumption: half of new build)
             "h2_retrofit_capacity_share": 0.6,
