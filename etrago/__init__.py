@@ -1,7 +1,7 @@
 """
 eTraGo
 ******
-- Optimization of flexibility options for transmission grids based on PyPSA
+- electric Transmission Grid optimization (based on PyPSA)
 
 
 """
@@ -17,6 +17,6 @@ __author__ = (
     "ulfmueller, lukasol, wolfbunke, mariusves, s3pp, ClaraBuettner, "
     "CarlosEpia, KathiEsterl, fwitte, gnn, pieterhexen, AmeliaNadal"
 )
-__version__ = "0.11.0"
+__version__ = "0.11.1"
 
 from etrago.network import Etrago

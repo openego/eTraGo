@@ -77,8 +77,10 @@ For now, the data for the scenarios `eGon2035` and `eGon2035_lowflex` is stored 
 To access this data, you can select `'oep'` in the
 `db <https://github.com/openego/eTraGo/blob/7e6719b8f71c78ea8f8312d74558e59c96c1b3a2/etrago/appl.py#L51>`_
 argument of the `'args'` parameter of the :func:`etrago.appl.etrago` function.  
-No account or additional information is required.
-In the future, more data will be available on the main *OEP,* and the access settings will be updated accordingly.
+You can access the data without an account on the *OEP*, but your access may be limited. 
+You will have fewer restrictions when you connect to the *OEP* via an account.
+To do so, create an account on the *OEP*-website and store the token as an environment variable
+or in the file "`'.etrago_database/OEP_TOKEN.txt'`.
 
 Local Database Connection
 -----------------------------
