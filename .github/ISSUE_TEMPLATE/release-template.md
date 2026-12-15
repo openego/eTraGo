@@ -32,7 +32,7 @@ Final checks and testing before cutting the release branch.
   - [ ] Test different settings/configurations with specific note on any new features and their combinations
 - [ ] Review existing minimal examples
 
-### Create release branch
+### Create Release Branch
 
 - [ ] Create a specific branch for the release
 - [ ] Update version numbers and release date/year in:
@@ -47,7 +47,6 @@ Final checks and testing before cutting the release branch.
 
 Merging the release branch through to production.
 
-- [ ] Create virtual environment `venv-release` and activate it, use it for the further process
 - [ ] Install eTraGo one more time from the release branch
 - [ ] Merge release branch into `dev`
 - [ ] Switch to `master`
@@ -73,13 +72,19 @@ Creating the official GitHub release.
 
 Currently, @ClaraBuettner and @KathiEsterl have the required permissions. Please make sure you have the corresponding tokens ready for uploading the release.
 
+- [ ] Create virtual environment `venv-release` and activate it, use it for the further process
+
+      virtualenv venv-release --clear -p python3.10
+
 All steps performed inside `venv-release`.
 
 - [ ] Upgrade build tools:
 
       pip install --upgrade setuptools wheel twine build
 
-- [ ] Build the package:
+- [ ] Clone the current eTraGo-Repo into a new folder, switch to master branch (in order to have a clean folder setup, no additional files)
+
+- [ ] Build the package within /home/.../eTraGo :
 
       python -m build .
 
