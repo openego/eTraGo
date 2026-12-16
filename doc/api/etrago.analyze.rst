@@ -25,3 +25,11 @@ etrago.analyze.plot module
     :undoc-members:
     :show-inheritance:
 
+
+etrago.analyze.resilience module
+--------------------------------
+
+.. automodule:: etrago.analyze.resilience
+    :members:
+    :undoc-members:
+    :show-inheritance:

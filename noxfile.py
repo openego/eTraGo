@@ -8,6 +8,7 @@ cleaned = [
     "etrago/analyze/__init__.py",
     "etrago/analyze/calc_results.py",
     "etrago/analyze/plot.py",
+    "etrago/analyze/resilience.py",
     "etrago/cluster/electrical.py",
     "etrago/cluster/gas.py",
     "etrago/cluster/spatial.py",
