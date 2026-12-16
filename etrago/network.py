@@ -65,6 +65,7 @@ from etrago.analyze.plot import (
     plot_storage_soc_sorted,
     plot_voltage,
 )
+from etrago.analyze.sankey import energy_flows, plot_energy_sankey
 from etrago.cluster.electrical import ehv_clustering, run_spatial_clustering
 from etrago.cluster.gas import run_spatial_clustering_gas
 from etrago.cluster.temporal import skip_snapshots, snapshot_clustering
@@ -473,6 +474,10 @@ class Etrago:
     plot_heat_summary = plot_heat_summary
 
     plot_flexibility_usage = plot_flexibility_usage
+
+    energy_flows = energy_flows
+
+    plot_energy_sankey = plot_energy_sankey
 
     demand_side_management = demand_side_management
 
