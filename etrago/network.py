@@ -65,6 +65,11 @@ from etrago.analyze.plot import (
     plot_storage_soc_sorted,
     plot_voltage,
 )
+from etrago.analyze.resilience import (
+    plot_residual_load_heatmap,
+    residual_load,
+    resilience_indicators,
+)
 from etrago.cluster.electrical import ehv_clustering, run_spatial_clustering
 from etrago.cluster.gas import run_spatial_clustering_gas
 from etrago.cluster.temporal import skip_snapshots, snapshot_clustering
@@ -473,6 +478,12 @@ class Etrago:
     plot_heat_summary = plot_heat_summary
 
     plot_flexibility_usage = plot_flexibility_usage
+
+    residual_load = residual_load
+
+    plot_residual_load_heatmap = plot_residual_load_heatmap
+
+    resilience_indicators = resilience_indicators
 
     demand_side_management = demand_side_management
 
