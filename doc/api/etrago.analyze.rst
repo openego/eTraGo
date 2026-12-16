@@ -17,6 +17,14 @@ etrago.analyze.electrolysis\_results module
     :undoc-members:
     :show-inheritance:
 
+etrago.analyze.sankey module
+-----------------------------
+
+.. automodule:: etrago.analyze.sankey
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 etrago.analyze.plot module
 ---------------------------
 

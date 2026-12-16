@@ -77,6 +77,7 @@ setup(
         ],
         "gurobipy": ["gurobipy"],
         "cartopy": ["cartopy", "requests"],
+        "sankey": ["plotly", "kaleido"],
     },
     package_data={"etrago": [join("tools", "*.json")]},
 )
