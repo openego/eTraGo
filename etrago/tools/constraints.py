@@ -1204,6 +1204,9 @@ def _cross_border_flow_per_country_linopy(self, network, snapshots):
     In market models the DE/LU zone bus can carry the country label "LU",
     so LU counts as German there.
 
+    With an active market optimization the limits only apply to the market
+    models, not to the grid optimization (see Constraints.functionality).
+
     Parameters
     ----------
     network : :class:`pypsa.Network
@@ -3940,6 +3943,21 @@ class Constraints:
                     add_ch4_constraints_nmp(self, network, snapshots)
 
         for constraint in self.args["extra_functionality"].keys():
+            # In the grid stage after a market optimization the limits would
+            # cap the physical flows over the border lines, including transit
+            # between neighbouring countries. The market dispatch, which is
+            # the starting point of the grid stage, already respects them.
+            if (
+                constraint == "cross_border_flow_per_country"
+                and self.apply_on == "grid_model"
+                and self.args["method"]["market_optimization"]["active"]
+            ):
+                logger.info(
+                    "cross_border_flow_per_country is not applied in the grid"
+                    " optimization, only in the market optimization."
+                )
+                continue
+
             if self.args["method"]["formulation"] == "pyomo":
                 try:
                     eval("_" + constraint + "(self, network, snapshots)")
