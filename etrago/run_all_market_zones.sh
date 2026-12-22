@@ -99,11 +99,15 @@ ELY_LOCATION_MAX_SHARE="${ELY_LOCATION_MAX_SHARE:-0.25}"
 # CONNECT_FOCUS_CAVERNS: link focus salt caverns to the nearest focus H2 bus
 # H2_RETROFIT_SHARE: max. H2 capacity as share of the CH4 pipeline capacity
 # H2_RETROFIT_COST: annualised retrofit cost [EUR/MW/km/a]
+# H2_RETROFIT_SCOPE: "focus" (retrofit the CH4 pipelines touching the focus
+#              region) or "DE" (all German CH4 pipelines, simple H2 grid);
+#              only used with CONNECT_FOCUS_H2=retrofit
 ELY_SITE_LIMIT="${ELY_SITE_LIMIT:-egon_dev}"
 CONNECT_FOCUS_H2="${CONNECT_FOCUS_H2:-retrofit}"
 CONNECT_FOCUS_CAVERNS="${CONNECT_FOCUS_CAVERNS:-false}"
 H2_RETROFIT_SHARE="${H2_RETROFIT_SHARE:-0.6}"
 H2_RETROFIT_COST="${H2_RETROFIT_COST:-8.3}"
+H2_RETROFIT_SCOPE="${H2_RETROFIT_SCOPE:-DE}"
 
 # Bidding-zone polygons for DE2-DE5
 # ZONE_SHAPES: "Reconstructed" (default since 25.11.2026: reconstructed ACER
@@ -196,6 +200,7 @@ for ZONE in "${ZONES[@]}"; do
     CONNECT_FOCUS_CAVERNS="$CONNECT_FOCUS_CAVERNS" \
     H2_RETROFIT_SHARE="$H2_RETROFIT_SHARE" \
     H2_RETROFIT_COST="$H2_RETROFIT_COST" \
+    H2_RETROFIT_SCOPE="$H2_RETROFIT_SCOPE" \
     ZONE_SHAPES="$ZONE_SHAPES" \
     FOCUS_BUFFER_KM="$FOCUS_BUFFER_KM" \
     ZONE_AWARE="$ZONE_AWARE" \
@@ -305,6 +310,12 @@ if not 0.0 < retrofit_share <= 1.0 or retrofit_cost < 0.0:
     raise SystemExit("ERROR: H2_RETROFIT_SHARE must be in (0, 1] and H2_RETROFIT_COST >= 0.")
 market["h2_retrofit_capacity_share"] = retrofit_share
 market["h2_retrofit_capital_cost"] = retrofit_cost
+retrofit_scope = os.environ["H2_RETROFIT_SCOPE"].strip()
+if retrofit_scope.lower() == "de":
+    retrofit_scope = "DE"
+if retrofit_scope not in ("focus", "DE"):
+    raise SystemExit(f"ERROR: H2_RETROFIT_SCOPE must be focus or DE, found {retrofit_scope!r}.")
+market["h2_retrofit_scope"] = retrofit_scope
 
 zone_shapes = os.environ["ZONE_SHAPES"].strip()
 if zone_shapes not in ("Basic", "Reconstructed"):
@@ -441,6 +452,7 @@ print("  connect_focus_h2:", market["connect_focus_h2"])
 print("  connect_focus_saltcaverns:", market["connect_focus_saltcaverns"])
 print("  h2_retrofit_capacity_share:", market["h2_retrofit_capacity_share"])
 print("  h2_retrofit_capital_cost:", market["h2_retrofit_capital_cost"])
+print("  h2_retrofit_scope:", market["h2_retrofit_scope"])
 print("  skip_snapshots:", args["skip_snapshots"])
 print("  focus districts:", len(focus_region))
 print("  focus_buffer_km:", cluster_method.get("focus_buffer_km", 0))
