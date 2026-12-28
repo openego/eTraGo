@@ -1153,10 +1153,17 @@ def weighting_for_scenario(network, save=None):
         index=network.buses[network.buses.carrier == "AC"].index, data=1.0
     )
 
-    # Add weighting of generators attached to transmission grid bus
+    # Add weighting of generators attached to transmission grid bus.
+    # Biogas.SH generators are left out: their capacity differs between
+    # support cases, which would otherwise give every case a different
+    # k-means seeding and a different grid (see Biogas.SH run notes).
+    not_project = ~network.generators.index.astype(str).str.startswith(
+        "biogas_sh_"
+    )
     gen = network.generators[
         (network.generators.carrier != "load shedding")
         & (network.generators.bus.isin(weight.index))
+        & not_project
     ][["bus", "carrier", "p_nom"]].copy()
     gen["cf"] = gen.apply(calc_availability_factor, axis=1)
     gen["weight"] = gen["p_nom"] * gen["cf"]
@@ -1196,6 +1203,7 @@ def weighting_for_scenario(network, save=None):
         gen_dg = network.generators[
             (network.generators.carrier != "load shedding")
             & (network.generators.bus.isin(dg_links.bus1))
+            & not_project
         ][["bus", "carrier", "p_nom"]].copy()
         gen_dg["cf"] = gen_dg.apply(calc_availability_factor, axis=1)
         gen_dg["weight"] = gen_dg["p_nom"] * gen_dg["cf"]

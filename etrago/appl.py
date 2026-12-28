@@ -1215,6 +1215,43 @@ def _plain_str_columns(network):
             )
 
 
+def apply_focus_line_cost_floor(network):
+    """
+    Raise the expansion cost of AC lines at the focus region to the median of
+    the other extendable German AC lines (EUR/MVA/a).
+
+    Focus lines stay unclustered and are short (median ~1.8 km), so their
+    length-based cost is ~28 EUR/MVA/a and the grid stage expands them almost
+    for free. The floor makes focus expansion cost about as much as an
+    average clustered German line.
+    """
+    lines = network.lines
+    buses = network.buses
+    at_focus = (
+        lines.bus0.astype(str).str.startswith("focus_")
+        | lines.bus1.astype(str).str.startswith("focus_")
+    )
+    de = (
+        lines.bus0.map(buses.country).eq("DE")
+        & lines.bus1.map(buses.country).eq("DE")
+    )
+    ext = lines.s_nom_extendable & (lines.capital_cost > 0)
+    reference = lines.loc[de & ext & ~at_focus, "capital_cost"]
+    if reference.empty:
+        print("FOCUS LINE COST FLOOR: no reference lines, skipped.")
+        return
+    floor = float(reference.median())
+    raise_mask = at_focus & ext & (lines.capital_cost < floor)
+    before = lines.loc[at_focus & ext, "capital_cost"].median()
+    network.lines.loc[raise_mask, "capital_cost"] = floor
+    print(
+        f"FOCUS LINE COST FLOOR: {int(raise_mask.sum())} of "
+        f"{int((at_focus & ext).sum())} extendable focus lines raised to "
+        f"{floor:,.0f} EUR/MVA/a (median of {len(reference)} other DE lines; "
+        f"focus median before {before:,.0f})."
+    )
+
+
 def run_etrago(args, json_path):
     """Function to conduct optimization considering the following arguments.
 
@@ -1941,6 +1978,10 @@ def run_etrago(args, json_path):
 
     # Network was modified by the restoration, so check again.
     n.consistency_check()
+
+    # Near-free expansion of the short unclustered focus lines (Biogas.SH).
+    if args.get("focus_line_cost_floor", True):
+        apply_focus_line_cost_floor(etrago.network)
 
     # start linear optimal powerflow calculations
     etrago.optimize()
