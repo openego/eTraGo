@@ -1,0 +1,49 @@
+# New runs (January 2027), step 1: operators' path 2, pooled gas marketing
+# without EEG and without onsite CHP, at three gas prices. Post-EEG runs are
+# dropped (workshop feedback 12/2026). Changes since the December runs:
+#   - same 50-node grid in every run (Biogas.SH generators left out of the
+#     clustering weights, cluster/electrical.py)
+#   - focus-line expansion priced like other German lines (appl.py)
+#   - Förde heat pumps off on the 18 coldest days (SWFL 12/2026)
+#   - crisis case 120.5 €/MWh (65 €/MWh gas + 276 €/t CO2), foreign gas
+#     prices shifted (crisis_2035_fx)
+# These runs use no EEG premium, so they also provide the German price
+# series for step 2. After each run, export it:
+#
+#   python -m etrago.tools.export_de_market_price <run folder>
+#
+#   nohup python run_scenario_matrix.py --runs new_runs_jan2027_step1.yaml > new_step1.log 2>&1 &
+
+runs:
+  - label: "gas pool, base gas"
+    support_case: "gas_pool"
+    fossil_gas_price_case: "legacy_egon"
+    biomethane_price_case: "project_92_9"
+    co2_sale_case: "none"
+    heat_pump_case: "two"
+    swfl_unit_case: "plan_2035_h2"
+    biomethane_use_case: "k12_k13_only"
+    biogas_route_case: "gas_pool_swfl"
+    offtake_case: "central_2035"
+
+  - label: "gas pool, high gas"
+    support_case: "gas_pool"
+    fossil_gas_price_case: "high_2035_fx"
+    biomethane_price_case: "project_92_9"
+    co2_sale_case: "none"
+    heat_pump_case: "two"
+    swfl_unit_case: "plan_2035_h2"
+    biomethane_use_case: "k12_k13_only"
+    biogas_route_case: "gas_pool_swfl"
+    offtake_case: "central_2035"
+
+  - label: "gas pool, crisis gas"
+    support_case: "gas_pool"
+    fossil_gas_price_case: "crisis_2035_fx"
+    biomethane_price_case: "project_92_9"
+    co2_sale_case: "none"
+    heat_pump_case: "two"
+    swfl_unit_case: "plan_2035_h2"
+    biomethane_use_case: "k12_k13_only"
+    biogas_route_case: "gas_pool_swfl"
+    offtake_case: "central_2035"

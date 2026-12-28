@@ -4183,7 +4183,14 @@ def apply_heat_pump_source_temperature(
             f"{int(np.isnan(t).sum())} snapshots."
         )
 
-    if full > off:
+    off_days = cfg.get("off_days")
+    if off_days is not None:
+        # Fixed number of off days: the N coldest days of `year` (ties by
+        # date). Overrides the temperature thresholds.
+        n = int(off_days)
+        cold = set(by_day.sort_values(kind="stable").index[:n])
+        pu = np.where(np.isin(days, list(cold)), 0.0, 1.0)
+    elif full > off:
         ramp = share_at_off + (1.0 - share_at_off) * (t - off) / (full - off)
         pu = np.where(t < off, 0.0, np.clip(ramp, 0.0, 1.0))
     else:
@@ -4199,9 +4206,13 @@ def apply_heat_pump_source_temperature(
         )
         applied.append(name)
 
+    rule = (
+        f"off on the {int(off_days)} coldest days"
+        if off_days is not None
+        else f"off below {off:g} °C, full output from {full:g} °C"
+    )
     print(
-        f"HEAT-PUMP SOURCE TEMPERATURE: {year} Förde water, off below "
-        f"{off:g} °C, full output from {full:g} °C; "
+        f"HEAT-PUMP SOURCE TEMPERATURE: {year} Förde water, {rule}; "
         f"{int((pu < 1.0).sum())} of {len(pu)} snapshots limited, "
         f"mean availability {pu.mean():.2f} for {applied or 'no unit'}."
     )

@@ -323,7 +323,9 @@ run:
   ac_clusters: 50
   # "_netzero": runs with the SWFL net-zero framework (fossil CO2 cap 0 +
   # certified biomethane), the sliding EEG premium and the T+P upgrading values.
-  result_name_template: "{scenario}_netzero_{hours}h_{ac_clusters}ac"
+  # "jan27": runs with the same grid in all cases, focus-line cost floor and
+  # the 18-day heat-pump cut-off; keeps them apart from the December folders.
+  result_name_template: "{scenario}_jan27_{hours}h_{ac_clusters}ac"
 
 # -----------------------------------------------------------------------------
 # PRICE CASES
@@ -417,6 +419,27 @@ price_cases:
       shift_foreign_gas_prices: true
       foreign_gas_price_reference_eur_per_mwh_fuel: 40.9765
       de_price_series: "de_price_high_2035_fx.csv"
+      annual_market_value_eur_per_mwh: null
+
+    # Crisis case as shown at the workshop (16 Dec 2026): 65 EUR/MWh gas +
+    # 276 EUR/t CO2 x 0.201 = 120.5 EUR/MWh (Ariadne Base Case, adjusted).
+    # Foreign gas supply shifted as in high_2035_fx: every foreign price rises
+    # by (120.476 - 40.9765) = +79.50 EUR/MWh. The German price series comes
+    # from the gas-pool run of this case (it uses no EEG premium).
+    crisis_2035_fx:
+      description: >
+        Crisis gas and CO2 price (120.5 EUR/MWh incl. CO2), foreign gas
+        prices shifted by the same amount.
+      gas_commodity_price_eur_per_mwh_fuel: 65.0
+      gas_source: "Ariadne Base Case, adjusted"
+      gas_value_status: "stress assumption, foreign prices shifted"
+      co2_price_eur_per_tco2: 276.0
+      co2_source: "Ariadne Base Case, adjusted"
+      emission_factor_tco2_per_mwh_fuel: 0.201
+      swfl_import_adder_eur_per_mwh_fuel: 0.0
+      shift_foreign_gas_prices: true
+      foreign_gas_price_reference_eur_per_mwh_fuel: 40.9765
+      de_price_series: "de_price_crisis_2035_fx.csv"
       annual_market_value_eur_per_mwh: null
 
   biomethane:
@@ -598,6 +621,23 @@ support_cases:
     description: >
       Post-EEG market-only operation.
       No follow-on EEG and no flexibilisation.
+
+    eeg_active: false
+    supported_hours_per_year: 0.0
+
+    flexibility_active: false
+    chp_capacity_multiplier: 1.0
+
+    flexibility_payment_eur_per_kw_year: 0.0
+
+
+  # Operators' path 2 (workshop 12/2026): pooled gas marketing without EEG
+  # electricity. Same settings as post_eeg; use with biogas_route_case
+  # gas_pool_swfl, which removes onsite generation, so all raw biogas can
+  # only be upgraded and sold (grid, SWFL, trucks, offtake).
+  gas_pool:
+    description: >
+      Pooled gas marketing, no EEG, no onsite CHP (operators' path 2).
 
     eeg_active: false
     supported_hours_per_year: 0.0
@@ -958,6 +998,19 @@ biogas_route_cases:
       grid, to trucks and to SWFL; no raw biogas to SWFL.
 
     add_local_generation: true
+    add_gas_grid_generation: true
+    add_swfl_direct_supply: true
+    add_swfl_raw_biogas_supply: false
+    add_biomethane_transport_supply: true
+
+  # Operators' path 2: as hybrid_transport_swfl, but without onsite CHP
+  # (engines shut down). All raw biogas goes to the central upgrading.
+  gas_pool_swfl:
+    description: >
+      No onsite CHP; upgraded biomethane to the public CH4 grid, to trucks
+      and to SWFL; no raw biogas to SWFL.
+
+    add_local_generation: false
     add_gas_grid_generation: true
     add_swfl_direct_supply: true
     add_swfl_raw_biogas_supply: false
@@ -1356,10 +1409,16 @@ technical:
     # p_max_pu is 0 below off_below_c and 1 from full_output_from_c, linear
     # in between starting at output_share_at_off_c; equal values give a
     # hard cut-off. Applies to all active units; the COP stays constant.
+    # SWFL (12/2026): the units trip at intake water < 2 degC, which their
+    # 6-year intake data shows on ~5 % of the year (~18 days); the
+    # Copernicus cell runs ~1.5-2 K colder. off_days (if set) overrides the
+    # thresholds: the heat pumps are off on the N coldest days of `year`
+    # (2011: all in Jan-Feb). null = use the temperature thresholds.
     heat_pump_source_temperature:
       active: false
       csv_path: "data/forde_water_temp_2010_2023_5m.csv"
       year: 2011
+      off_days: 18
       off_below_c: 4.0
       full_output_from_c: 4.0
       output_share_at_off_c: 0.0
