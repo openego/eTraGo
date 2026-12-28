@@ -328,6 +328,7 @@ solver_options = args.setdefault("solver_options", {})
 
 required_solver_options = {
     "method": 2,
+    "crossover": -1,
     "threads": 4,
     "NumericFocus": 3,
     "ScaleFlag": 2,

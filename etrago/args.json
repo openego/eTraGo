@@ -40,7 +40,7 @@
         "BarConvTol": 1e-5,
         "FeasibilityTol": 1e-5,
         "method": 2,
-        "crossover": 0,
+        "crossover": -1,
         "logFile": "solver_log.log",
         "threads": 4,
         "BarHomogeneous": 1,
