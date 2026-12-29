@@ -34,8 +34,13 @@ if "READTHEDOCS" not in os.environ:
     from etrago.cluster.electrical import postprocessing, preprocessing
     from etrago.cluster.spatial import group_links
     from etrago.execute import optimize_with_rolling_horizon
+    from etrago.tools import market_zones as market_zone_tools
     from etrago.tools.constraints import Constraints
-    from etrago.tools.market_zones import create_market_zone_busmap
+    from etrago.tools.market_zones import (
+        create_market_zone_busmap,
+        create_market_zone_busmap_from_clusters,
+        market_zone_source,
+    )
 
     logger = logging.getLogger(__name__)
 
@@ -186,6 +191,82 @@ def market_optimization(self):
         self.market_model.export_to_csv_folder(path + "/market_optimization")
 
 
+def _missing_cluster_zones_reason(cluster_zones, config):
+    """Return why cluster zones cannot be used for a configuration.
+
+    Used for the warning in build_market_model().
+
+    Parameters
+    ----------
+    cluster_zones : pandas.DataFrame or None
+        Zone per cluster and configuration.
+    config : str
+        Zone configuration, e.g. "DE5".
+
+    Returns
+    -------
+    str
+    """
+    if cluster_zones is None:
+        return "no cluster zones are available (e.g. network loaded from csv)"
+    return (
+        f"the cluster zones cover {list(cluster_zones.columns)}, not "
+        f"{config} (add it to zone_aware_configs)"
+    )
+
+
+def _log_zone_assignment_difference(
+    net, cluster_zones, config, source="Reconstructed", zones=None
+):
+    """Log German nodes whose zone differs from point-in-polygon.
+
+    Compares the zones from the zone-aware clustering with the
+    point-in-polygon test.
+
+    Parameters
+    ----------
+    net : pypsa.Network
+        Network with the German buses.
+    cluster_zones : pandas.DataFrame
+        Zone per cluster and configuration.
+    config : str
+        Zone configuration, e.g. "DE5".
+    source : str, optional
+        Source of the zone files, see load_market_zones_from_zenodo().
+    zones : geopandas.GeoDataFrame, optional
+        Zone polygons; loaded from source if not given.
+
+    Returns
+    -------
+    None
+    """
+    if zones is None:
+        zones = market_zone_tools.load_market_zones_from_zenodo(
+            config, source=source
+        )
+    point_in_polygon = market_zone_tools.assign_market_zones_to_bus_dataframe(
+        net.buses, zones
+    )["marketzone"]
+    # Overlapping parts of one zone give a node one row per part.
+    point_in_polygon = point_in_polygon[~point_in_polygon.index.duplicated()]
+    german = net.buses.index[net.buses["country"] == "DE"]
+    cluster_zone = cluster_zones[config].reindex(german).astype(int)
+    from_clusters = "Zone_" + cluster_zone.astype(str)
+    differs = from_clusters != point_in_polygon.reindex(german)
+    logger.info(
+        "Market zones from zone-aware clustering (%s): %s of %s German "
+        "nodes would get a different zone from the point-in-polygon test.",
+        config,
+        int(differs.sum()),
+        len(german),
+    )
+    if differs.any():
+        logger.info(
+            "Nodes with a different point-in-polygon zone: %s",
+            list(german[differs.values][:20]),
+        )
+
+
 def build_market_model(self, unit_commitment=False):
     """Builds market model based on imported network from eTraGo
 
@@ -210,6 +291,7 @@ def build_market_model(self, unit_commitment=False):
     )
 
     market_zones = self.args["method"]["market_optimization"]["market_zones"]
+    uses_cluster_zones = False
 
     if market_zones == "status_quo":
         df = pd.DataFrame(
@@ -239,13 +321,41 @@ def build_market_model(self, unit_commitment=False):
         medoid_idx = pd.Series(dtype=str)
 
     elif market_zones in {"DE2", "DE3", "DE4", "DE5"}:
-        busmap, medoid_idx = create_market_zone_busmap(
-            net,
-            market_zones,
-            source=self.args["method"]["market_optimization"].get(
-                "market_zone_shapes", "Basic"
-            ),
-        )
+        cluster_zones = getattr(self, "cluster_market_zones", None)
+
+        if cluster_zones is not None and market_zones in cluster_zones:
+            # Zone-aware clustering: take the zone of each cluster node.
+            source = market_zone_source(self.args)
+            zones = market_zone_tools.load_market_zones_from_zenodo(
+                market_zones, source=source
+            )
+            busmap, medoid_idx = create_market_zone_busmap_from_clusters(
+                net,
+                cluster_zones,
+                market_zones,
+                zones=zones,
+                source=source,
+            )
+            _log_zone_assignment_difference(
+                net, cluster_zones, market_zones, source=source, zones=zones
+            )
+            uses_cluster_zones = True
+        else:
+            if self.args["network_clustering"]["electricity_grid"].get(
+                "zone_aware", False
+            ):
+                logger.warning(
+                    "zone_aware is set, but %s; falling back to the "
+                    "point-in-polygon assignment.",
+                    _missing_cluster_zones_reason(cluster_zones, market_zones),
+                )
+            busmap, medoid_idx = create_market_zone_busmap(
+                net,
+                market_zones,
+                source=self.args["method"]["market_optimization"].get(
+                    "market_zone_shapes", "Basic"
+                ),
+            )
 
     else:
         raise ValueError(
@@ -305,6 +415,9 @@ def build_market_model(self, unit_commitment=False):
     # net.buses.loc[net.buses.carrier == 'AC', 'carrier'] = "DC"
 
     set_interzonal_transfer_limits(self, net, busmap, ac.index)
+    _apply_capacity_compensation(
+        self, net, busmap, ac.index, uses_cluster_zones
+    )
 
     net.generators_t.p_max_pu = self.network_tsa.generators_t.p_max_pu
 
@@ -526,6 +639,216 @@ def _in_scope(n_german, scope):
         "german": n_german >= 1,
         "internal": n_german == 2,
     }[scope]
+
+
+def _market_bus_zones(busmap, cluster_zones, config):
+    """Return the zone of each market bus with German cluster nodes.
+
+    Parameters
+    ----------
+    busmap : pandas.Series
+        Market bus per cluster node.
+    cluster_zones : pandas.DataFrame
+        Zone per cluster and configuration.
+    config : str
+        Zone configuration, e.g. "DE5".
+
+    Returns
+    -------
+    pandas.Series
+        Zone id per market bus.
+
+    Raises
+    ------
+    ValueError
+        If a market bus holds nodes of more than one zone.
+    """
+    zones = cluster_zones[config].copy()
+    zones.index = zones.index.astype(str)
+    bm = pd.Series(busmap).astype(str)
+    bm.index = bm.index.astype(str)
+    nodes = zones.index.intersection(bm.index)
+    table = pd.DataFrame({"market_bus": bm[nodes], "zone": zones[nodes]})
+
+    n_zones = table.groupby("market_bus")["zone"].nunique()
+    if (n_zones > 1).any():
+        mixed = n_zones.index[n_zones > 1]
+        raise ValueError(
+            f"{len(mixed)} market buses hold cluster nodes of more than one "
+            f"zone of {config}, e.g. {list(mixed[:5])}."
+        )
+    return table.groupby("market_bus")["zone"].first()
+
+
+def _format_pairs(pairs, values=None):
+    """Format zone pairs for log messages, e.g. "(1, 3) 40 MVA, ...".
+
+    Parameters
+    ----------
+    pairs : iterable of tuple
+        Zone pairs.
+    values : pandas.Series, optional
+        Capacity per pair in MVA.
+
+    Returns
+    -------
+    str
+    """
+    parts = []
+    for pair in pairs:
+        text = str(tuple(int(zone) for zone in pair))
+        if values is not None:
+            text += f" {values[pair]:.0f} MVA"
+        parts.append(text)
+    return ", ".join(parts)
+
+
+def compensate_interzonal_capacity(net, link_names, zone_of_bus, real):
+    """Scale transshipment links between German zones to real capacity.
+
+    p_nom, p_nom_min and p_nom_max of all links of a zone pair are
+    multiplied by the real border capacity divided by their summed
+    p_nom. Pairs without link and links without real capacity are logged
+    as warnings and left unchanged.
+
+    Parameters
+    ----------
+    net : pypsa.Network
+        Market model.
+    link_names : list-like
+        Names of the transshipment links.
+    zone_of_bus : pandas.Series
+        Zone id per market bus.
+    real : pandas.Series
+        Real border capacity indexed by (zone0, zone1) with
+        zone0 < zone1.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Indexed by zone pair, with columns model, real and factor.
+    """
+    pair_names = ["zone0", "zone1"]
+    real = pd.Series(real, dtype=float)
+    if not isinstance(real.index, pd.MultiIndex):
+        real.index = pd.MultiIndex.from_tuples(real.index, names=pair_names)
+    real.index.names = pair_names
+
+    names = pd.Index(link_names).astype(str)
+    links = net.links.loc[names[names.isin(net.links.index)]]
+    zone0 = links.bus0.astype(str).map(zone_of_bus)
+    zone1 = links.bus1.astype(str).map(zone_of_bus)
+    german = zone0.notna() & zone1.notna() & (zone0 != zone1)
+    links = links[german]
+    zone0, zone1 = zone0[german].astype(int), zone1[german].astype(int)
+    low = zone0.where(zone0 < zone1, zone1)
+    high = zone1.where(zone0 < zone1, zone0)
+
+    model = links.p_nom.groupby([low, high]).sum()
+    model.index.names = pair_names
+
+    no_link = real.index.difference(model.index)
+    if len(no_link):
+        logger.warning(
+            "Interzonal capacity compensation: no transshipment link for "
+            "zone pairs with real border capacity, left out: %s",
+            _format_pairs(no_link, real),
+        )
+    no_real = model.index.difference(real.index)
+    no_real = no_real.append(model.index[model == 0]).unique()
+    if len(no_real):
+        logger.warning(
+            "Interzonal capacity compensation: links of zone pairs without "
+            "real border capacity or without model capacity left "
+            "unchanged: %s",
+            _format_pairs(no_real),
+        )
+
+    pairs = model.index.intersection(real.index)
+    pairs = pairs[model[pairs] > 0]
+    table = pd.DataFrame({"model": model[pairs], "real": real[pairs]})
+    table["factor"] = table["real"] / table["model"]
+
+    link_factor = pd.Series(
+        table["factor"]
+        .reindex(pd.MultiIndex.from_arrays([low, high], names=pair_names))
+        .values,
+        index=links.index,
+    ).dropna()
+    columns = ["p_nom", "p_nom_min", "p_nom_max"]
+    net.links.loc[link_factor.index, columns] = net.links.loc[
+        link_factor.index, columns
+    ].mul(link_factor, axis=0)
+
+    logger.info(
+        "Interzonal capacity compensation for %s zone pairs: %.1f GW in "
+        "the model, %.1f GW real border capacity",
+        len(table),
+        table["model"].sum() / 1e3,
+        table["real"].sum() / 1e3,
+    )
+    return table
+
+
+def _apply_capacity_compensation(
+    self, net, busmap, link_names, uses_cluster_zones
+):
+    """Run compensate_interzonal_capacity() for build_market_model().
+
+    Only active with interzonal_capacity_compensation. With
+    market_zones="status_quo" there is no German zone border and nothing
+    changes.
+
+    Parameters
+    ----------
+    net : pypsa.Network
+        Market model.
+    busmap : pandas.Series
+        Market bus per cluster node.
+    link_names : list-like
+        Names of the transshipment links.
+    uses_cluster_zones : bool
+        True if the market stage takes its zones from the zone-aware
+        clustering.
+
+    Returns
+    -------
+    pandas.DataFrame or None
+        Table of compensate_interzonal_capacity(), or None if inactive.
+
+    Raises
+    ------
+    ValueError
+        If the market stage does not use cluster zones or
+        self.real_border_capacity is missing.
+    """
+    settings = self.args["method"]["market_optimization"]
+    if not settings.get("interzonal_capacity_compensation", False):
+        return None
+    if settings["market_zones"] == "status_quo":
+        logger.info(
+            "interzonal_capacity_compensation has no effect with "
+            "market_zones='status_quo' (no German zone borders)."
+        )
+        return None
+    if not uses_cluster_zones:
+        raise ValueError(
+            "interzonal_capacity_compensation needs the cluster zones of the "
+            "zone-aware clustering for market_zones; the market stage uses "
+            "another zone assignment."
+        )
+    real = getattr(self, "real_border_capacity", None)
+    if real is None:
+        raise ValueError(
+            "interzonal_capacity_compensation needs real_border_capacity "
+            "from the zone-aware clustering."
+        )
+    config = settings["market_zones"]
+    zone_of_bus = _market_bus_zones(busmap, self.cluster_market_zones, config)
+    real = real[real["config"] == config].set_index(["zone0", "zone1"])
+    return compensate_interzonal_capacity(
+        net, link_names, zone_of_bus, real["s_nom"]
+    )
 
 
 def fix_interzonal_capacity(network, scope="all", german=None):
