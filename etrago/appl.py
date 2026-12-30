@@ -145,7 +145,20 @@ args = {
         },
     },
     "generator_noise": 789456,  # apply generator noise, False or seed number
-    "extra_functionality": {},  # Choose function name or {}
+    "extra_functionality": {  # Choose function name or {}
+        # yearly net import limits [MWh] (negative = import into Germany);
+        # applied in the market and the grid stage
+        "cross_border_flow_per_country": {
+            "DK": [-17000000, 10000000000],
+            "FR": [-50000000, 10000000000],
+            "AT": [-8000000, 10000000000],
+            "CH": [-18000000, 10000000000],
+            "NL": [-12000000, 10000000000],
+            "SE": [-5000000, 10000000000],
+            "PL": [-5000000, 10000000000],
+            "CZ": [-6000000, 10000000000],
+        },
+    },
     # Spatial Complexity:
     "network_clustering_ehv": {
         "active": False,  # choose if clustering of HV buses to EHV buses is activated
