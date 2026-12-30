@@ -30,6 +30,12 @@ if "READTHEDOCS" not in os.environ:
     import numpy as np
     import pandas as pd
 
+    from etrago.tools.plan_options import (
+        fix_flexibility_in_grid,
+        limit_redispatch_countries,
+        redispatch_settings,
+    )
+
     logger = logging.getLogger(__name__)
 
 __copyright__ = (
@@ -87,13 +93,22 @@ def grid_optimization(
 
     fix_chp_generation(self)
 
+    rd_settings = redispatch_settings(self)
+    management_cost = rd_settings.get("management_cost", management_cost)
+    fre_mangement_fee = rd_settings.get("res_fee", fre_mangement_fee)
+
     add_redispatch_generators(
         self,
         factor_redispatch_cost,
         management_cost,
         time_depended_cost,
         fre_mangement_fee,
+        res_premium=rd_settings.get("res_premium"),
     )
+
+    fix_flexibility_in_grid(self)
+
+    limit_redispatch_countries(self)
 
     if not self.args["method"]["market_optimization"]["redispatch"]:
         self.network.mremove(
@@ -561,6 +576,7 @@ def add_redispatch_generators(
     management_cost,
     time_depended_cost,
     fre_mangement_fee,
+    res_premium=None,
 ):
     """Add components and parameters to model redispatch with costs
 
@@ -584,6 +600,7 @@ def add_redispatch_generators(
                     "nuclear",
                     "oil",
                     "others",
+                    "other_non_renewable",
                     "reservoir",
                     "run_of_river",
                     "solar",
@@ -775,6 +792,16 @@ def add_redispatch_generators(
             ].values
         )
     ramp_down_costs = ramp_down_costs + management_cost_per_generator.values
+    # Market premium a curtailed plant is paid on top of its lost market
+    # revenue (per carrier, only for ramp-down)
+    if res_premium:
+        premium = (
+            self.network.generators.loc[gens_redispatch, "carrier"]
+            .map(res_premium)
+            .fillna(0.0)
+            .values
+        )
+        ramp_down_costs = ramp_down_costs + premium
     # Add ramp up generators to the network for the grid optimization
     # Marginal cost are incread by a management fee of 4 EUR/MWh
     self.network.madd(

@@ -53,6 +53,7 @@ __copyright__ = (
 __license__ = "GNU Affero General Public License Version 3 (AGPL-3.0)"
 __author__ = "ulfmueller, ClaraBuettner, CarlosEpia"
 
+from etrago.tools.plan_options import nuclear_must_run
 from etrago.tools.utilities import adjust_chp_model, adjust_PtH2_model
 
 
@@ -1247,6 +1248,8 @@ def set_unit_commitment(self, apply_on):
         network.generators.loc[
             network.generators.committable, "shut_down_cost"
         ] = 0.0
+
+    nuclear_must_run(self, network)
 
     logger.info(f"Unit commitment set for {apply_on}")
 

@@ -83,6 +83,16 @@
         }
     },
     "generator_noise": 789456,
+    "foreign_others_split": {
+        "active": true
+    },
+    "hydro_calibration": {
+        "active": true
+    },
+    "nuclear_seasonal": {
+        "active": true,
+        "min_share": 0.5
+    },
     "extra_functionality": {
         "cross_border_flow_per_country": {
             "DK": [-17000000, 10000000000],

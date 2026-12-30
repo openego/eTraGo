@@ -92,6 +92,12 @@ from etrago.tools.io import (
     decommissioning,
     extension,
 )
+from etrago.tools.foreign_others import split_foreign_others
+from etrago.tools.plan_options import (
+    add_hvdc_corridors,
+    calibrate_hydro,
+    nuclear_availability,
+)
 from etrago.tools.utilities import (
     adjust_CH4_gen_carriers,
     adjust_chp_model,
@@ -485,6 +491,14 @@ class Etrago:
 
     manual_fixes_datamodel = manual_fixes_datamodel
 
+    split_foreign_others = split_foreign_others
+
+    calibrate_hydro = calibrate_hydro
+
+    nuclear_availability = nuclear_availability
+
+    add_hvdc_corridors = add_hvdc_corridors
+
     post_contingency_analysis = post_contingency_analysis_lopf
 
     sclopf = iterate_sclopf
@@ -546,6 +560,14 @@ class Etrago:
         """
 
         self.manual_fixes_datamodel()
+
+        self.split_foreign_others()
+
+        self.calibrate_hydro()
+
+        self.nuclear_availability()
+
+        self.add_hvdc_corridors()
 
         self.geolocation_buses()
 
