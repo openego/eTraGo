@@ -72,6 +72,7 @@ GEN_GROUPS = {
     "lignite": "Coal, oil & other",
     "oil": "Coal, oil & other",
     "others": "Coal, oil & other",
+    "other_non_renewable": "Coal, oil & other",
     "H2_to_power": "Gas & H2",
 }
 GEN_GROUP_ORDER = [
@@ -126,6 +127,68 @@ FLEX_COLOR = dict(zip(FLEX_ORDER, [f"@s{i}" for i in range(1, 9)]))
 # Thresholds
 CONGESTION_SHARE = 0.98  # |flow| >= 98 % of the limit counts as congested
 HIGH_LOADING = 0.70
+# German zones count as "apart" in an hour when their prices differ by more
+# than this (€/MWh). Below it the zones share one price.
+GAP_THRESHOLD = 0.1
+# A unit is a price-setter candidate when its bid lies within
+# PRICE_MATCH_ABS + PRICE_MATCH_REL * |price| of the zone price
+# (method after Geis et al. 2026, Energy Economics 157, 109213).
+PRICE_MATCH_ABS = 0.02
+PRICE_MATCH_REL = 0.002
+
+# Price-setting technology (max. eight coloured groups + "not identified").
+# Solar, hydro and "others" all bid about 0 €/MWh in eGon2035 and cannot be
+# told apart by price.
+ZERO_COST = "Solar, hydro & others (≈0 €/MWh)"
+PRICE_SETTER_NONE = "Not identified"
+PRICE_SETTER_GROUPS = {
+    # supply
+    "solar": ZERO_COST, "solar_rooftop": ZERO_COST, "run_of_river": ZERO_COST,
+    "reservoir": ZERO_COST, "others": ZERO_COST, "geo_thermal": ZERO_COST,
+    "wind_onshore": "Wind", "wind_offshore": "Wind",
+    "nuclear": "Nuclear",
+    "lignite": "Coal, lignite & biomass", "coal": "Coal, lignite & biomass",
+    "biomass": "Coal, lignite & biomass",
+    "central_biomass_CHP": "Coal, lignite & biomass",
+    "industrial_biomass_CHP": "Coal, lignite & biomass",
+    "OCGT": "Gas, H2 & oil", "CCGT": "Gas, H2 & oil",
+    "central_gas_CHP": "Gas, H2 & oil", "industrial_gas_CHP": "Gas, H2 & oil",
+    "H2_to_power": "Gas, H2 & oil", "oil": "Gas, H2 & oil",
+    "other_non_renewable": "Gas, H2 & oil",
+    "load shedding": PRICE_SETTER_NONE,
+    # storage units (dispatch and charging)
+    "battery": "Storage (battery, pumped hydro)",
+    "pumped_hydro": "Storage (battery, pumped hydro)",
+    # flexible demand
+    "power_to_H2": "Electrolysis",
+    "central_heat_pump": "Heat pumps, e-cars & DSM",
+    "rural_heat_pump": "Heat pumps, e-cars & DSM",
+    "central_resistive_heater": "Heat pumps, e-cars & DSM",
+    "BEV_charger": "Heat pumps, e-cars & DSM",
+    "dsm": "Heat pumps, e-cars & DSM",
+}
+PRICE_SETTER_ORDER = [
+    ZERO_COST, "Wind", "Nuclear", "Coal, lignite & biomass", "Gas, H2 & oil",
+    "Storage (battery, pumped hydro)", "Electrolysis", "Heat pumps, e-cars & DSM",
+    PRICE_SETTER_NONE,
+]
+PRICE_SETTER_COLOR = dict(zip(PRICE_SETTER_ORDER[:-1], [f"@s{i}" for i in range(1, 9)]))
+PRICE_SETTER_COLOR[PRICE_SETTER_NONE] = "@muted"
+# Tie-break when several candidates match (Geis et al.: supply before demand,
+# then the least flexible technology). Lower rank wins.
+# Deviation from Geis et al.: a plant with a constant cost at 0 MW or full
+# output whose cost equals the price is also a candidate (rank 2). In the LP
+# it is marginal, and it anchors the price: units with a flexible bid
+# (storage, e-cars, heat pumps) running at part load always match the price
+# by construction and would otherwise take these hours.
+PRICE_SETTER_RANK = {
+    "generator": 0,         # constant marginal cost, part load
+    "fuel_link": 1,         # gas / H2 / CHP plants: fuel price / efficiency
+    "at_bound": 2,          # generator or fuel link at 0 MW / full output
+    "storage_dispatch": 3,  # marginal storage value / efficiency
+    "heat": 4, "electrolysis": 5, "flex_demand": 6,
+    "storage_charge": 7,
+}
 
 
 @dataclass

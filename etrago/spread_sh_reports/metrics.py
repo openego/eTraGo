@@ -18,8 +18,10 @@ import pandas as pd
 
 from . import geo
 from .config import (
-    CONGESTION_SHARE, CURTAIL_GROUPS, FLEX_OPTIONS, GEN_GROUPS, HIGH_LOADING,
-    POWER_LINKS, VRES_CARRIERS,
+    CONGESTION_SHARE, CURTAIL_GROUPS, FLEX_OPTIONS, GAP_THRESHOLD, GEN_GROUPS,
+    HIGH_LOADING, POWER_LINKS, PRICE_MATCH_ABS, PRICE_MATCH_REL,
+    PRICE_SETTER_GROUPS, PRICE_SETTER_NONE, PRICE_SETTER_ORDER,
+    PRICE_SETTER_RANK, VRES_CARRIERS,
 )
 from .loader import Stage
 
@@ -258,6 +260,7 @@ class ScenarioMetrics:
 
         pairs = []
         flows = {}
+        utils = {}
         prices = self.prices
         for (a, b), grp in ic.groupby(ic.apply(lambda r: tuple(sorted((r.zone0, r.zone1))), axis=1)):
             sign = np.where(grp.zone0 == a, 1.0, -1.0)
@@ -276,6 +279,18 @@ class ScenarioMetrics:
             dp = (prices[b] - prices[a]) if (a in prices and b in prices) else 0.0
             rent = (f.abs() * (dp.abs() if not np.isscalar(dp) else 0) * w).sum()
             flows[(a, b)] = f
+            utils[(a, b)] = util
+            if np.isscalar(dp):
+                gap_c = gap_med = a_cheap = b_cheap = 0.0
+            else:
+                # Corridors can sit at their limit while both zones keep the
+                # same price, so the gap is measured in the hours the two
+                # prices differ, not in the hours the flow is at its limit.
+                apart = dp.abs() > GAP_THRESHOLD
+                gap_c = _wmean(dp.abs()[apart], w[apart]) if apart.any() else np.nan
+                gap_med = float(dp.abs()[apart].median()) if apart.any() else np.nan
+                a_cheap = _wmean(dp > GAP_THRESHOLD, w)   # b dearer than a
+                b_cheap = _wmean(dp < -GAP_THRESHOLD, w)
             pairs.append({
                 "zone_a": a, "zone_b": b,
                 "label": f"{self.label(a)} ↔ {self.label(b)}",
@@ -290,9 +305,14 @@ class ScenarioMetrics:
                 "congested_share": _wmean(util >= CONGESTION_SHARE, w),
                 "rent_meur": rent / MEUR,
                 "mean_abs_price_diff": _wmean(np.abs(dp), w) if not np.isscalar(dp) else 0.0,
+                "gap_apart_mean": gap_c,
+                "gap_apart_median": gap_med,
+                "a_cheaper_share": a_cheap,
+                "b_cheaper_share": b_cheap,
             })
         self.exchange = pd.DataFrame(pairs)
         self.exchange_flows = flows
+        self.exchange_util = utils
 
         net = pd.Series(0.0, index=self.zones)
         for r in pairs:
@@ -301,6 +321,265 @@ class ScenarioMetrics:
         self.net_position = net  # + = net exporter (TWh)
         if len(self.balance):
             self.balance["net_export_twh"] = net.reindex(self.balance.index).values
+
+    # ------------------------------------------------------------------
+    # Price gap between German zones (how often x how large)
+    # ------------------------------------------------------------------
+    def compute_gap(self):
+        """Price gap between German zones, split into frequency and size.
+
+        The yearly mean gap mixes hours in which the zones share one price
+        with hours in which they are apart (some corridor between them is
+        congested). Studies report the gap in the congested hours, so the
+        share of hours apart and the gap in those hours are reported
+        separately: mean gap over the year = share apart x gap when apart.
+        """
+        w = self.mkt.weights
+        sp = self.de_spread
+        apart = sp > GAP_THRESHOLD
+        def part(mask):
+            if not mask.any():
+                return np.nan, np.nan
+            return _wmean(sp[mask], w[mask]), float(sp[mask].median())
+
+        mean_apart, med_apart = part(apart)
+        self.gap = {
+            "apart_share": _wmean(apart, w),
+            "spread_mean_year": _wmean(sp, w),
+            "spread_mean_apart": mean_apart,
+            "spread_median_apart": med_apart,
+            "spread_p95_apart": float(sp[apart].quantile(0.95)) if apart.any() else np.nan,
+        }
+        self.gap_apart = apart
+
+        # Per German zone: price in the hours the zones are apart, and how
+        # often the zone is the cheapest / the dearest one.
+        de = self.prices[self.de_zones]
+        load = self.zone_load[self.de_zones]
+        rows = []
+        for z in self.de_zones:
+            row = {"zone": z, "label": self.label(z),
+                   "mean_price": _wmean(de[z], w)}
+            if len(self.de_zones) > 1 and apart.any():
+                ref = (de[apart] * load[apart]).sum(axis=1) / load[apart].sum(axis=1)
+                row["mean_price_apart"] = _wmean(de[z][apart], w[apart])
+                row["vs_de_avg_apart"] = _wmean(de[z][apart] - ref, w[apart])
+                row["cheapest_share"] = _wmean(apart & (de[z] <= de.min(axis=1) + 1e-6), w)
+                row["dearest_share"] = _wmean(apart & (de[z] >= de.max(axis=1) - 1e-6), w)
+            rows.append(row)
+        self.gap_zone = pd.DataFrame(rows).set_index("zone")
+
+    # ------------------------------------------------------------------
+    # Yearly import caps (extra_functionality cross_border_flow_per_country)
+    # ------------------------------------------------------------------
+    def compute_import_caps(self):
+        """Net import of each capped country into Germany against its cap.
+
+        The constraint scales the yearly cap to the optimised hours of each
+        rolling-horizon window, so a yearly use of about 100 % means the cap
+        binds in (almost) every window. Duals are not exported.
+        """
+        caps = (self.args.get("extra_functionality") or {}).get(
+            "cross_border_flow_per_country") or {}
+        w = self.mkt.weights
+        share = w.sum() / 8760
+        rows = []
+        for cntr, (lo, hi) in caps.items():
+            imp = 0.0
+            for (a, b), f in self.exchange_flows.items():
+                if a == cntr and geo.is_german_zone(b):
+                    imp += float((f * w).sum())      # + = a -> b = into DE
+                elif b == cntr and geo.is_german_zone(a):
+                    imp -= float((f * w).sum())
+            cap = -lo * share
+            rows.append({
+                "country": cntr,
+                "cap_twh": cap / TWH,
+                "net_import_twh": imp / TWH,
+                "use": imp / cap if cap > 0 else np.nan,
+                "binding": bool(cap > 0 and imp >= 0.99 * cap),
+            })
+        self.import_caps = pd.DataFrame(
+            rows, columns=["country", "cap_twh", "net_import_twh", "use", "binding"]
+        ).set_index("country")
+
+    # ------------------------------------------------------------------
+    # Price-setting technology per German zone
+    # ------------------------------------------------------------------
+    def _setter_candidates(self):
+        """Bids of every unit that can set an AC zone price, as in Geis et al.
+        (2026): bid/ask prices reconstructed from the model's prices.
+
+        * generators: marginal cost;
+        * links into an AC bus (gas, H2, CHP plants):
+          (marginal_cost + price at bus0) / efficiency;
+        * links out of an AC bus (electrolysis, heat pumps, e-cars, DSM):
+          efficiency x price at bus1 - marginal_cost;
+        * storage units: discharging marginal storage value /
+          efficiency_dispatch, charging marginal storage value x
+          efficiency_store (storage_units-mu_energy_balance).
+
+        Returns a list of blocks dict(bid, interior, bound, zone, group,
+        rank, side); ``interior`` = running at part load (a candidate),
+        ``bound`` = supply unit at 0 MW or full output (fallback only).
+        """
+        mkt = self.mkt
+        idx = self.prices.index
+        T = len(idx)
+        R = PRICE_SETTER_RANK
+        blocks = []
+        bus_price = mkt.series("buses", "marginal_price").reindex(index=idx)
+
+        def bp(buses):
+            return bus_price.reindex(columns=list(buses)).values
+
+        g = mkt.static("generators")
+        g = g[g.bus.isin(self.mkt_zone.index) & g.carrier.isin(PRICE_SETTER_GROUPS)]
+        if len(g):
+            p = mkt.series("generators", "p").reindex(index=idx, columns=g.index, fill_value=0.0)
+            nom = g["p_nom_opt"].fillna(g["p_nom"])
+            avail = mkt.dense("generators", "p_max_pu", columns=g.index).reindex(idx) * nom
+            interior = ((p > 1) & (p < avail - 1)).values
+            blocks.append(dict(
+                bid=mkt.dense("generators", "marginal_cost", columns=g.index).reindex(idx).values,
+                interior=interior, bound=(avail > 1).values & ~interior,
+                zone=list(g.bus.map(self.mkt_zone)), group=list(g.carrier.map(PRICE_SETTER_GROUPS)),
+                rank=np.full(len(g), R["generator"]), side="supply"))
+
+        links = mkt.static("links")
+        links = links[links.carrier.isin(PRICE_SETTER_GROUPS)]
+        if len(links):
+            p0 = mkt.series("links", "p0").reindex(index=idx, columns=links.index, fill_value=0.0)
+            nom = links["p_nom_opt"].fillna(links["p_nom"])
+            pmax = mkt.dense("links", "p_max_pu", columns=links.index).reindex(idx) * nom
+            pmin = mkt.dense("links", "p_min_pu", columns=links.index).reindex(idx) * nom
+            mc = mkt.dense("links", "marginal_cost", columns=links.index).reindex(idx)
+            eff = mkt.dense("links", "efficiency", columns=links.index).reindex(idx)
+            interior_all = (p0.abs() > 1) & (p0 > pmin + 1) & (p0 < pmax - 1)
+            in_ac = links.bus1.isin(self.mkt_zone.index) & ~links.bus0.isin(self.mkt_zone.index)
+            out_ac = links.bus0.isin(self.mkt_zone.index) & ~links.bus1.isin(self.mkt_zone.index)
+            sup = links[in_ac]
+            if len(sup):
+                e_ = eff[sup.index].values
+                interior = interior_all[sup.index].values
+                blocks.append(dict(
+                    bid=(mc[sup.index].values + bp(sup.bus0)) / np.where(e_ > 0, e_, np.nan),
+                    interior=interior, bound=(pmax[sup.index] > 1).values & ~interior,
+                    zone=list(sup.bus1.map(self.mkt_zone)), group=list(sup.carrier.map(PRICE_SETTER_GROUPS)),
+                    rank=np.full(len(sup), R["fuel_link"]), side="supply"))
+            dem = links[out_ac]
+            if len(dem):
+                rank = np.array([R["electrolysis"] if c == "power_to_H2" else
+                                 R["heat"] if "heat" in c else R["flex_demand"] for c in dem.carrier])
+                blocks.append(dict(
+                    bid=eff[dem.index].values * bp(dem.bus1) - mc[dem.index].values,
+                    interior=interior_all[dem.index].values,
+                    bound=np.zeros((T, len(dem)), bool),
+                    zone=list(dem.bus0.map(self.mkt_zone)), group=list(dem.carrier.map(PRICE_SETTER_GROUPS)),
+                    rank=rank, side="demand"))
+
+        su = mkt.static("storage_units")
+        su = su[su.bus.isin(self.mkt_zone.index) & su.carrier.isin(PRICE_SETTER_GROUPS)]
+        if len(su):
+            ps = mkt.series("storage_units", "p").reindex(index=idx, columns=su.index, fill_value=0.0)
+            msv = mkt.series("storage_units", "mu_energy_balance").reindex(index=idx, columns=su.index)
+            nom = (su["p_nom_opt"].fillna(su["p_nom"])).values
+            zone = list(su.bus.map(self.mkt_zone))
+            group = list(su.carrier.map(PRICE_SETTER_GROUPS))
+            none = np.zeros((T, len(su)), bool)
+            blocks.append(dict(
+                bid=msv.values / su["efficiency_dispatch"].values,
+                interior=((ps > 1) & (ps < nom - 1)).values, bound=none,
+                zone=zone, group=group, rank=np.full(len(su), R["storage_dispatch"]), side="supply"))
+            blocks.append(dict(
+                bid=msv.values * su["efficiency_store"].values,
+                interior=((ps < -1) & (-ps < nom - 1)).values, bound=none,
+                zone=zone, group=group, rank=np.full(len(su), R["storage_charge"]), side="demand"))
+        return blocks
+
+    def compute_price_setter(self):
+        """Technology that sets the price of each German zone in each hour.
+
+        Method after Geis et al. (2026, Energy Economics 157, 109213): a unit
+        is a candidate when its reconstructed bid (see _setter_candidates)
+        matches the zone price and it runs at part load. Zones with the same
+        price in an hour form one price region, so the setter can sit in
+        another zone or abroad. Several candidates: supply before demand,
+        then the least flexible technology (PRICE_SETTER_RANK). Unlike Geis
+        et al., a plant at 0 MW or full output whose constant cost equals the
+        price also counts (ranked after plants at part load, before storage
+        and flexible demand); see PRICE_SETTER_RANK.
+        """
+        prices = self.prices
+        idx = prices.index
+        zpos = {z: i for i, z in enumerate(prices.columns)}
+        P = prices.values
+        T = len(idx)
+        blocks = self._setter_candidates()
+        if blocks:
+            BID = np.hstack([b["bid"] for b in blocks])
+            INT = np.hstack([b["interior"] for b in blocks])
+            BND = np.hstack([b["bound"] for b in blocks])
+            cz = np.array([zpos.get(z, -1) for b in blocks for z in b["zone"]])
+            rank = np.concatenate([b["rank"] for b in blocks]).astype(float)
+            groups = [gr if isinstance(gr, str) else PRICE_SETTER_NONE
+                      for b in blocks for gr in b["group"]]
+            sides = [b["side"] for b in blocks for _ in b["zone"]]
+        else:
+            BID = np.zeros((T, 0)); INT = BND = np.zeros((T, 0), bool)
+            cz = np.zeros(0, int); rank = np.zeros(0); groups, sides = [], []
+        groups = np.array(groups + [PRICE_SETTER_NONE], dtype=object)
+        sides = np.array(sides + ["none"], dtype=object)
+        n = len(cz)
+        ok = cz >= 0
+        bound_rank = float(PRICE_SETTER_RANK["at_bound"])
+
+        setter, side = {}, {}
+        chunk = 500
+        for z in self.de_zones:
+            j = zpos[z]
+            out = np.full(T, n)
+            for s in range(0, T, chunk):
+                e = min(T, s + chunk)
+                pz = P[s:e, j][:, None]
+                coupled = np.abs(P[s:e] - pz) < 0.01
+                region = np.zeros((e - s, n), bool)
+                region[:, ok] = coupled[:, cz[ok]]
+                tol = PRICE_MATCH_ABS + PRICE_MATCH_REL * np.abs(pz)
+                diff = np.abs(BID[s:e] - pz)
+                match = region & (diff <= tol)
+                close = np.nan_to_num(diff / tol, nan=1.0) * 0.5   # < 1 within tol
+                score = np.where(match & INT[s:e], rank + close,
+                                 np.where(match & BND[s:e], bound_rank + close, np.inf))
+                best = score.argmin(axis=1)
+                found = np.isfinite(score[np.arange(e - s), best])
+                out[s:e] = np.where(found, best, n)
+            setter[z] = groups[out]
+            side[z] = sides[out]
+        self.price_setter_ts = pd.DataFrame(setter, index=idx)
+        self.price_setter_side_ts = pd.DataFrame(side, index=idx)
+
+        w = self.mkt.weights
+
+        def shares(frame, cats, mask):
+            rows = {}
+            ww = w[mask]
+            tot = ww.sum()
+            for z in self.de_zones:
+                s = frame[z][mask]
+                rows[z] = {c: float(ww[s == c].sum() / tot) if tot else np.nan for c in cats}
+            return pd.DataFrame(rows).T[cats]
+
+        allh = pd.Series(True, index=idx)
+        sides_cat = ["supply", "demand", "none"]
+        self.price_setter = shares(self.price_setter_ts, PRICE_SETTER_ORDER, allh)
+        self.price_setter_side = shares(self.price_setter_side_ts, sides_cat, allh)
+        apart = getattr(self, "gap_apart", None)
+        if apart is not None and apart.any() and len(self.de_zones) > 1:
+            self.price_setter_apart = shares(self.price_setter_ts, PRICE_SETTER_ORDER, apart)
+            self.price_setter_side_apart = shares(self.price_setter_side_ts, sides_cat, apart)
+        else:
+            self.price_setter_apart = self.price_setter_side_apart = None
 
     # ------------------------------------------------------------------
     # Redispatch (grid)
@@ -689,7 +968,11 @@ class ScenarioMetrics:
 
         pre = self.pre
         gl, gsu, gst = g.static("links"), g.static("storage_units"), g.static("stores")
-        fixed = not extendable(gsu, "p_nom_extendable").any() and not extendable(gst, "e_nom_extendable").any()
+        # H2 stores that only move between nodes (optimize_electrolyzer_location_in_grid)
+        # keep the market total, so they still count as fixed.
+        free_st = gst[extendable(gst, "e_nom_extendable")]
+        fixed = (not extendable(gsu, "p_nom_extendable").any()
+                 and free_st.carrier.isin(["H2_overground", "H2_underground"]).all())
         self.storage_invest_source = "pre-market model" if fixed else "grid optimisation"
         if fixed:
             su_inv = su_invest(pre.static("storage_units"))
@@ -822,12 +1105,19 @@ class ScenarioMetrics:
             "congestion_rent_de_meur": self.exchange[self.exchange.kind != "Abroad"].rent_meur.sum()
             if len(self.exchange) else 0.0,
             "shedding_grid_twh": self.shedding["grid_twh"],
+            "gap_apart_share": self.gap["apart_share"],
+            "gap_mean_year": self.gap["spread_mean_year"],
+            "gap_mean_apart": self.gap["spread_mean_apart"],
+            "gap_median_apart": self.gap["spread_median_apart"],
+            "import_caps_binding": int(self.import_caps["binding"].sum()),
         }
 
     def compute_all(self):
         steps = [
             ("topology", self.build_topology), ("prices", self.compute_prices),
             ("balance", self.compute_balance), ("exchange", self.compute_exchange),
+            ("gap", self.compute_gap), ("import caps", self.compute_import_caps),
+            ("price setter", self.compute_price_setter),
             ("redispatch", self.compute_redispatch),
             ("curtailment", self.compute_curtailment),
             ("flexibility", self.compute_flexibility), ("lines", self.compute_lines),

@@ -7,8 +7,9 @@ from . import charts as C
 from . import geo
 from . import html as H
 from .config import (
-    CURTAIL_GROUP_ORDER, FLEX_COLOR, FLEX_ORDER, GEN_GROUP_COLOR,
-    GEN_GROUP_ORDER, SCENARIO_COLOR, SCENARIO_LABELS,
+    CURTAIL_GROUP_ORDER, FLEX_COLOR, FLEX_ORDER, GAP_THRESHOLD, GEN_GROUP_COLOR,
+    GEN_GROUP_ORDER, PRICE_SETTER_COLOR, PRICE_SETTER_ORDER, SCENARIO_COLOR,
+    SCENARIO_LABELS,
 )
 
 STAGE_COLOR = {"market": "@s1", "grid": "@s2"}
@@ -84,6 +85,7 @@ class ScenarioReport:
         self.zones()
         self.prices()
         self.exchange()
+        self.price_gap()
         self.redispatch()
         self.curtailment()
         self.flexibility()
@@ -438,6 +440,125 @@ class ScenarioReport:
                  "Flows between bidding zones in the market model. Corridors between German zones "
                  "are aggregated AC lines (transport model); price differences arise only when "
                  "they are fully used. Congestion rent = |flow| × |price difference|.", H.grid(*blocks))
+
+    # ------------------------------------------------------------------
+    def price_gap(self):
+        m = self.m
+        g = m.gap
+        blocks = []
+        multi = len(m.de_zones) > 1
+        if multi:
+            tiles = [
+                H.kpi("Hours with the zones apart", H.pct(g["apart_share"], 1),
+                      f"German zone prices differ by more than {GAP_THRESHOLD} €/MWh"),
+                H.kpi("Gap when apart", H.fmt(g["spread_mean_apart"], 2, "€/MWh"),
+                      f"median {H.fmt(g['spread_median_apart'], 2)}, P95 {H.fmt(g['spread_p95_apart'], 1)} €/MWh"),
+                H.kpi("Mean gap over the year", H.fmt(g["spread_mean_year"], 2, "€/MWh"),
+                      "= share apart × gap when apart"),
+            ]
+            blocks.append(f"<div class='card wide'>{H.kpi_grid(tiles)}</div>")
+            f_split = self.fig("gap-split", C.bars(
+                ["Mean over the year", "Mean when apart", "Median when apart", "P95 when apart"],
+                [{"name": "Gap", "values": [g["spread_mean_year"], g["spread_mean_apart"],
+                                            g["spread_median_apart"], g["spread_p95_apart"]],
+                  "color": ["@muted", "@s1", "@s1", "@s1"]}],
+                unit="€/MWh", horizontal=True, legend=False, text=True, height=230))
+            blocks.append(H.fig_block(
+                f_split, "Price gap between German zones: year vs. hours apart",
+                "Gap = most expensive minus cheapest German zone. The yearly mean counts every hour "
+                "in which the zones share one price as 0; studies report the gap in the congested hours."))
+            gz = m.gap_zone
+            tbl = pd.DataFrame({
+                "Mean price": gz["mean_price"],
+                "Price when apart": gz["mean_price_apart"],
+                "vs. German average when apart": gz["vs_de_avg_apart"],
+                "Cheapest zone": gz["cheapest_share"],
+                "Most expensive zone": gz["dearest_share"],
+            })
+            tbl.index = gz["label"]
+            tbl.index.name = "Zone"
+            blocks.append(H.table_block(
+                tbl, "German zones in the hours they are apart [€/MWh, share of the year]",
+                "German average = load-weighted over the German zones in the same hours.",
+                formats={"Cheapest zone": lambda v: H.pct(v, 1),
+                         "Most expensive zone": lambda v: H.pct(v, 1),
+                         "vs. German average when apart": lambda v: H.fmt(v, 2, signed=True)}))
+            ex = m.exchange[m.exchange.kind == "DE internal"]
+            if len(ex):
+                tbl = pd.DataFrame({
+                    "Corridor": ex.label,
+                    "Flow at limit": ex.congested_share,
+                    "Prices apart": ex.a_cheaper_share + ex.b_cheaper_share,
+                    "A cheaper": ex.a_cheaper_share,
+                    "B cheaper": ex.b_cheaper_share,
+                    "Gap when apart, mean": ex.gap_apart_mean,
+                    "Gap when apart, median": ex.gap_apart_median,
+                    "Congestion rent [M€]": ex.rent_meur,
+                }).set_index("Corridor")
+                pct = lambda v: H.pct(v, 1)
+                blocks.append(H.table_block(
+                    tbl, "Corridors between German zones",
+                    "A and B are the zones in the order of the corridor name. \"Flow at limit\" counts hours "
+                    "with the flow ≥ 98 % of the capacity; it can be higher than \"Prices apart\" because a "
+                    "corridor can sit at its limit without separating the prices.",
+                    formats={"Flow at limit": pct, "Prices apart": pct, "A cheaper": pct,
+                             "B cheaper": pct, "Congestion rent [M€]": lambda v: H.fmt(v, 1)}))
+
+        def setter_fig(fid, df):
+            cats = [m.label(z) for z in df.index]
+            series = [{"name": grp, "values": (df[grp] * 100).values, "color": PRICE_SETTER_COLOR[grp]}
+                      for grp in PRICE_SETTER_ORDER if df[grp].sum() > 0]
+            spec = C.bars(cats, series, unit="% of hours", stacked=True, horizontal=True,
+                          height=170 + 34 * len(cats), digits=1)
+            spec["layout"]["legend"] = {"orientation": "h", "y": -0.3, "yanchor": "top", "x": 0}
+            spec["layout"]["xaxis"]["range"] = [0, 100]
+            return self.fig(fid, spec)
+        setter_note = ("Method after Geis et al. (2026, Energy Economics 157): every unit's bid is rebuilt from "
+                       "the model prices — plants: marginal cost (gas and H2 plants: fuel price / efficiency + "
+                       "variable cost); electrolysers, heat pumps, e-car chargers and DSM: efficiency × price of "
+                       "their output − variable cost; batteries and pumped hydro: value of the stored energy "
+                       "÷ discharge efficiency (or × charge efficiency). A unit that runs at part load and whose "
+                       "bid equals the price is a candidate, searched in all zones with the same price in that "
+                       "hour, so it can sit abroad. Ties: supply before demand, then the least flexible unit. "
+                       "Unlike the paper, a plant at 0 MW or full output whose constant cost equals the price "
+                       "also counts (after plants at part load). Solar, hydro and \"others\" all bid about 0 €/MWh.")
+        blocks.append(H.fig_block(setter_fig("gap-setter", m.price_setter),
+                                  "Price-setting technology, all hours", setter_note, wide=True))
+        if multi and m.price_setter_apart is not None:
+            blocks.append(H.fig_block(setter_fig("gap-setter-apart", m.price_setter_apart),
+                                      "Price-setting technology in the hours the zones are apart",
+                                      "Same method, only the hours with a price gap between German zones.",
+                                      wide=True))
+        side = m.price_setter_side.rename(columns={"supply": "Supply", "demand": "Demand", "none": "Not identified"})
+        if multi and m.price_setter_side_apart is not None:
+            sa = m.price_setter_side_apart.rename(columns={"supply": "Supply", "demand": "Demand", "none": "Not identified"})
+            side = side.join(sa.add_suffix(" (zones apart)"))
+        side.index = [m.label(z) for z in side.index]
+        side.index.name = "Zone"
+        blocks.append(H.table_block(
+            side, "Price set by the supply side or the demand side",
+            "Demand = electrolysers, heat pumps, e-car charging, DSM and storage charging. Geis et al. find "
+            "3 % demand-set prices in 2020 and 38 % in 2045 (Germany as one node).",
+            formats={c: (lambda v: H.pct(v, 1)) for c in side.columns}))
+        ic = m.import_caps
+        if len(ic):
+            tbl = pd.DataFrame({
+                "Cap (net import) [TWh]": ic.cap_twh,
+                "Net import into DE [TWh]": ic.net_import_twh,
+                "Use of the cap": ic.use,
+                "Binding": ["yes" if b else "" for b in ic.binding],
+            })
+            tbl.index.name = "Country"
+            blocks.append(H.table_block(
+                tbl, "Yearly import caps (cross_border_flow_per_country)",
+                "The cap is scaled to the hours of each rolling-horizon window, so a use of about 100 % "
+                "means it binds in almost every window and the border cannot follow the prices. "
+                "Negative = net export from Germany. Shadow prices are not exported.",
+                formats={"Use of the cap": lambda v: H.pct(v, 0)}))
+        self.add("gap", "Price gap & price setters",
+                 "How often the German zones have different prices, how large the gap is in those "
+                 "hours, which technology sets each zone's price, and whether the import caps bind.",
+                 H.grid(*blocks))
 
     # ------------------------------------------------------------------
     def redispatch(self):
@@ -1077,6 +1198,9 @@ class ComparisonReport:
             "Avg. German price [€/MWh]": ("de_avg_price", lambda v: H.fmt(v, 2)),
             "Hours with one German price": ("price_convergence", lambda v: H.pct(v, 1)),
             "Max. zonal price gap [€/MWh]": ("max_zone_price_gap", lambda v: H.fmt(v, 3)),
+            "Hours with German zones apart": ("gap_apart_share", lambda v: H.pct(v, 1)),
+            "Price gap when apart [€/MWh]": ("gap_mean_apart", lambda v: H.fmt(v, 2)),
+            "Import caps binding": ("import_caps_binding", lambda v: f"{int(v)}"),
             "Wholesale cost DE demand [bn€]": ("consumer_cost_beur", lambda v: H.fmt(v, 2)),
             "Redispatch up DE [TWh]": ("rd_up_de_twh", lambda v: H.fmt(v, 2)),
             "Redispatch down DE [TWh]": ("rd_down_de_twh", lambda v: H.fmt(v, 2)),
@@ -1170,7 +1294,21 @@ class ComparisonReport:
             {"name": "Between German zones", "values": rent["DE internal"].values, "color": "@s1"},
             {"name": "German borders", "values": rent["DE border"].values, "color": "@s2"}],
             unit="M€", stacked=True, height=300))
+        gy = [m.gap["spread_mean_year"] for m in self.M.values()]
+        ga = [m.gap["spread_mean_apart"] if np.isfinite(m.gap["spread_mean_apart"]) else 0.0
+              for m in self.M.values()]
+        f6 = self.fig("cmp-gap", C.bars(self.labels(), [
+            {"name": "Mean over the year", "values": gy, "color": "@muted"},
+            {"name": "Mean when the zones are apart", "values": ga, "color": "@s1"}],
+            unit="€/MWh", height=300, text=True))
+        apart = [m.gap["apart_share"] * 100 for m in self.M.values()]
+        f7 = self.single("cmp-apart", apart, "% of hours", 1)
         body = H.grid(
+            H.fig_block(f6, "Price gap between German zones",
+                        "Most expensive minus cheapest German zone. Grey: mean over all hours; blue: "
+                        "mean over the hours with a gap. Mean over the year = share apart × gap when apart."),
+            H.fig_block(f7, "Hours with the German zones apart",
+                        f"Price difference > {GAP_THRESHOLD} €/MWh between any two German zones."),
             H.fig_block(f3, "Mean price of every German zone",
                         "Each dot is one zone (hover for its name); the black tick is the load-weighted German "
                         "average. Dots far apart = price divergence. Note the narrow axis: all differences "
